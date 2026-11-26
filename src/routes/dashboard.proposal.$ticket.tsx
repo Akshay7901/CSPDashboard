@@ -67,6 +67,7 @@ import {
   getQueries,
   respondQuery,
   type ContractDetail,
+  type ContractStageInfo,
   type ContractQueryEntry,
 } from "@/lib/contractsApi";
 import { ContractPdfModal } from "@/components/contract-pdf-modal";
@@ -551,6 +552,154 @@ function ContractField({ label, children }: { label: string; children: React.Rea
   );
 }
 
+/**
+ * One contract document (Publishing Agreement, Author/Editor Contract, or a
+ * legacy single contract): shared book details plus this document's own
+ * status, version, recipient and dates, and a button to view it.
+ */
+function AgreementCard({
+  heading,
+  stage,
+  fallback,
+  expired,
+  shared,
+  msDeadline,
+  onView,
+  children,
+}: {
+  heading: string;
+  /** This document's own data; undefined when it hasn't been issued. */
+  stage?: ContractStageInfo | ContractDetail;
+  /** Overall contract, used when the stage omits a field (e.g. recipient). */
+  fallback?: ContractDetail;
+  expired?: boolean;
+  shared: { author: string; title: string; format?: string; completion?: string };
+  msDeadline?: string;
+  onView?: () => void;
+  children?: React.ReactNode;
+}) {
+  const s = (stage || {}) as ContractStageInfo & ContractDetail;
+  const issued = !!stage;
+  const status = (s.status || "").toLowerCase();
+  const signed = status === "signed" || status === "completed";
+  const declined = status === "declined";
+  const isExpired = expired || status === "expired" || status === "voided";
+  const locked = !!s.locked;
+  const [statusLabel, statusClass] = !issued
+    ? ["Not issued", "bg-stone-100 text-stone-600 ring-stone-200"]
+    : signed
+      ? ["Signed", "bg-emerald-50 text-emerald-700 ring-emerald-200"]
+      : declined
+        ? ["Declined", "bg-rose-50 text-rose-700 ring-rose-200"]
+        : isExpired
+          ? ["Expired", "bg-amber-50 text-amber-700 ring-amber-200"]
+          : locked
+            ? ["Locked", "bg-stone-100 text-stone-600 ring-stone-200"]
+            : ["Awaiting Signature", "bg-sky-50 text-sky-700 ring-sky-200"];
+
+  const contractType = s.contract_type || fallback?.contract_type;
+  const sent = s.docusign_sent_at || s.created_at;
+  const completed = s.docusign_completed_at || s.docusign_signed_at;
+  const cap = (v?: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1) : "—");
+
+  return (
+    <div className="mx-auto w-full max-w-xl">
+      <div
+        className={`rounded-xl border border-stone-200 px-8 py-8 shadow-[0_2px_12px_-6px_rgba(0,0,0,0.08)] sm:px-10 ${
+          locked ? "bg-stone-50" : "bg-white"
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="font-sans text-[11px] font-semibold uppercase tracking-[0.3em] text-stone-500">
+              Cambridge Scholars Publishing
+            </p>
+            <p className="mt-2 font-sans text-sm font-semibold uppercase tracking-[0.2em] text-stone-800">
+              {heading}
+            </p>
+          </div>
+          <span
+            className={`inline-flex rounded-full px-3 py-1 font-sans text-xs font-semibold ring-1 ${statusClass}`}
+          >
+            {statusLabel}
+          </span>
+        </div>
+
+        <dl className="mt-6 space-y-3 font-sans text-sm">
+          {(
+            [
+              ["Author", shared.author],
+              ["Title", shared.title],
+              ["Format", shared.format],
+              ["Expected Completion", shared.completion],
+            ] as const
+          )
+            .filter(([, v]) => !!v)
+            .map(([label, value]) => (
+              <div
+                key={label}
+                className="flex items-baseline justify-between gap-4 border-b border-dotted border-stone-200 pb-2"
+              >
+                <dt className="text-stone-500">{label}</dt>
+                <dd className="truncate text-right font-medium text-stone-800">{value}</dd>
+              </div>
+            ))}
+        </dl>
+
+        {issued ? (
+          <dl className="mt-6 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+            <ContractField label="Status">{cap(s.status)}</ContractField>
+            <ContractField label="Contract Type">{cap(contractType)}</ContractField>
+            <ContractField label="Version">
+              {s.contract_version ?? fallback?.contract_version ?? "—"}
+            </ContractField>
+            <ContractField label="Recipient">
+              {s.recipient_name || fallback?.recipient_name || shared.author}
+            </ContractField>
+            <ContractField label="Recipient Email">
+              {s.recipient_email || fallback?.recipient_email || "—"}
+            </ContractField>
+            <ContractField label="Sent">{sent ? formatDate(sent) : "—"}</ContractField>
+            {msDeadline && (
+              <ContractField label="Manuscript Submission Deadline">{msDeadline}</ContractField>
+            )}
+            {completed && <ContractField label="Signed">{formatDate(completed)}</ContractField>}
+            {s.docusign_declined_at && (
+              <ContractField label="Declined">{formatDate(s.docusign_declined_at)}</ContractField>
+            )}
+            {s.docusign_expires_at && !completed && (
+              <ContractField label="Expires">{formatDate(s.docusign_expires_at)}</ContractField>
+            )}
+          </dl>
+        ) : (
+          <p className="mt-6 font-sans text-sm text-stone-500">This document hasn't been issued yet.</p>
+        )}
+
+        <div className="mt-8 grid grid-cols-2 gap-8 pt-2 font-sans text-xs text-stone-500">
+          <div className="border-t border-stone-300 pt-2">Publisher</div>
+          <div className="border-t border-stone-300 pt-2 text-right">
+            {contractType === "editor" ? "Editor" : "Author"}
+          </div>
+        </div>
+
+        {issued && onView && (
+          <div className="mt-6 flex justify-center">
+            <button
+              type="button"
+              onClick={onView}
+              className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 font-sans text-sm font-semibold text-stone-800 hover:border-stone-300 hover:bg-stone-50"
+            >
+              <Eye className="h-4 w-4 text-stone-500" />
+              View {heading}
+            </button>
+          </div>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function ReviewFeedbackAccordion({ title, review }: { title: string; review: SubmittedReview }) {
   const rd = (review.review_data || {}) as Record<string, unknown>;
   const recoKey = typeof rd.recommendation === "string" ? rd.recommendation : "";
@@ -752,7 +901,8 @@ function ProposalDetailPage() {
   const [contracts, setContracts] = useState<ContractDetail[]>([]);
   const [contractsLoading, setContractsLoading] = useState(false);
   const [revisionUpdates, setRevisionUpdates] = useState<Record<string, RequestInfoUpdate>>({});
-  const [pdfOpen, setPdfOpen] = useState(false);
+  // Which contract document is open in the viewer (null = closed).
+  const [pdfView, setPdfView] = useState<{ stage?: string; title: string } | null>(null);
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidReason, setVoidReason] = useState("");
   const [voidLoading, setVoidLoading] = useState(false);
@@ -3085,202 +3235,82 @@ function ProposalDetailPage() {
                                 : "Awaiting Signature"}
                         </span>
                       </div>
-                      <div className="px-6 py-6">
-                        {latestContract?.stages && (
-                          <div className="mx-auto mb-6 grid max-w-xl gap-3">
-                            {([
-                              [
-                                "Publishing Agreement",
-                                latestContract.stages.publishing_agreement,
-                                false,
-                              ],
-                              [
-                                latestContract.contract_type === "editor"
-                                  ? "Editor Contract"
-                                  : "Author Contract",
-                                latestContract.stages.author_contract,
-                                true,
-                              ],
-                            ] as const).map(([label, stage, isAuthorStage]) => {
-                              const stageStatus = (stage?.status || "sent").toLowerCase();
-                              const locked = !!stage?.locked;
-                              const signed = stageStatus === "signed";
-                              const declined = stageStatus === "declined";
-                              const expired = stageStatus === "expired" || stageStatus === "voided";
-                              const statusLabel = signed
-                                ? "Signed"
-                                : declined
-                                  ? "Declined"
-                                  : expired
-                                    ? "Expired"
-                                    : locked
-                                      ? "Locked"
-                                      : "Awaiting Signature";
-                              const statusClass = signed
-                                ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                                : declined
-                                  ? "bg-rose-50 text-rose-700 ring-rose-200"
-                                  : expired
-                                    ? "bg-amber-50 text-amber-700 ring-amber-200"
-                                    : locked
-                                      ? "bg-stone-100 text-stone-600 ring-stone-200"
-                                      : "bg-sky-50 text-sky-700 ring-sky-200";
-                              const coSigners = stage?.contract_data?.co_signer_urls || [];
-
-                              return (
-                                <div key={label}>
-                                  <div
-                                    className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-4 ${
-                                      locked
-                                        ? "border-stone-200 bg-stone-50"
-                                        : "border-stone-200 bg-white"
-                                    }`}
-                                  >
-                                    <div>
-                                      <p className="font-sans text-sm font-semibold text-stone-900">
-                                        {label}
-                                      </p>
-                                      {stage?.docusign_expires_at && !signed && (
-                                        <p className="mt-1 font-sans text-xs text-stone-500">
-                                          Expires {formatDate(stage.docusign_expires_at)}
-                                        </p>
-                                      )}
-                                    </div>
-                                    <span
-                                      className={`inline-flex rounded-full px-3 py-1 font-sans text-xs font-semibold ring-1 ${statusClass}`}
-                                    >
-                                      {statusLabel}
-                                    </span>
-                                  </div>
-                                  {isAuthorStage && !locked && coSigners.length > 0 && (
-                                    <CoSignerLinks
-                                      ticket={ticket}
-                                      coSigners={coSigners}
-                                      heading="Generate and share these links with co-authors who need to sign the contract."
-                                    />
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                        <div className="mx-auto max-w-xl rounded-xl border border-stone-200 bg-white px-10 py-10 shadow-[0_2px_12px_-6px_rgba(0,0,0,0.08)]">
-                          <p className="text-center font-sans text-[11px] font-semibold uppercase tracking-[0.3em] text-stone-500">
-                            Cambridge Scholars Publishing
-                          </p>
-                          <div className="mt-3 flex items-center justify-center gap-2">
-                            <span className="h-px w-10 bg-stone-300" />
-                            <span className="h-1.5 w-1.5 rounded-full bg-stone-400" />
-                            <span className="h-px w-10 bg-stone-300" />
-                          </div>
-                          <p className="mt-4 text-center font-sans text-xs font-semibold uppercase tracking-[0.28em] text-stone-700">
-                            Publishing Agreement
-                          </p>
-                          <dl className="mt-8 space-y-3 font-sans text-sm">
-                            <div className="flex items-baseline justify-between gap-4 border-b border-dotted border-stone-200 pb-2">
-                              <dt className="text-stone-500">Author</dt>
-                              <dd className="text-right font-medium text-stone-800">
-                                {latestContract?.recipient_name ||
-                                  cd.corresponding_author_name ||
-                                  "—"}
-                              </dd>
-                            </div>
-                            <div className="flex items-baseline justify-between gap-4 border-b border-dotted border-stone-200 pb-2">
-                              <dt className="text-stone-500">Title</dt>
-                              <dd className="truncate text-right font-medium text-stone-800">
-                                {latestContract?.title || cd.main_title || title}
-                              </dd>
-                            </div>
-                            {cd.book_type && (
-                              <div className="flex items-baseline justify-between gap-4 border-b border-dotted border-stone-200 pb-2">
-                                <dt className="text-stone-500">Format</dt>
-                                <dd className="text-right font-medium text-stone-800">
-                                  {cd.book_type}
-                                </dd>
-                              </div>
-                            )}
-                            {cd.expected_completion_date && (
-                              <div className="flex items-baseline justify-between gap-4 border-b border-dotted border-stone-200 pb-2">
-                                <dt className="text-stone-500">Expected Completion</dt>
-                                <dd className="text-right font-medium text-stone-800">
-                                  {cd.expected_completion_date}
-                                </dd>
-                              </div>
-                            )}
-                          </dl>
-                          {latestContract && (
-                            <dl className="mt-8 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-                              <ContractField label="Status">
-                                {(latestContract.status || "—").charAt(0).toUpperCase() +
-                                  (latestContract.status || "").slice(1)}
-                              </ContractField>
-                              <ContractField label="Contract Type">
-                                {latestContract.contract_type
-                                  ? latestContract.contract_type.charAt(0).toUpperCase() +
-                                    latestContract.contract_type.slice(1)
-                                  : "—"}
-                              </ContractField>
-                              <ContractField label="Version">
-                                {latestContract.contract_version ?? "—"}
-                              </ContractField>
-                              <ContractField label="Recipient">
-                                {latestContract.recipient_name ||
-                                  cd.corresponding_author_name ||
-                                  "—"}
-                              </ContractField>
-                              <ContractField label="Recipient Email">
-                                {latestContract.recipient_email || cd.email || "—"}
-                              </ContractField>
-                              <ContractField label="Sent">
-                                {latestContract.docusign_sent_at
-                                  ? formatDate(latestContract.docusign_sent_at)
-                                  : "—"}
-                              </ContractField>
-                              {isPostContractStatus(data?.status) && (
-                                <ContractField label="Manuscript Submission Deadline">
-                                  {formatMsSubmissionDeadline(data?.ms_submission_deadline)}
-                                </ContractField>
-                              )}
-
-                              {latestContract.docusign_completed_at && (
-                                <ContractField label="Completed">
-                                  {formatDate(latestContract.docusign_completed_at)}
-                                </ContractField>
-                              )}
-                              {latestContract.docusign_declined_at && (
-                                <ContractField label="Declined">
-                                  {formatDate(latestContract.docusign_declined_at)}
-                                </ContractField>
-                              )}
-                              {latestContract.docusign_expires_at &&
-                                !latestContract.docusign_completed_at && (
-                                  <ContractField label="Expires">
-                                    {formatDate(latestContract.docusign_expires_at)}
-                                  </ContractField>
+                      <div className="space-y-6 px-6 py-6">
+                        {(() => {
+                          // Two-stage contracts get one card per document (Publishing
+                          // Agreement + Author/Editor Contract); older single
+                          // contracts keep one card.
+                          const shared = {
+                            author:
+                              latestContract?.recipient_name || cd.corresponding_author_name || "—",
+                            title: latestContract?.title || cd.main_title || title,
+                            format: cd.book_type,
+                            completion: cd.expected_completion_date,
+                          };
+                          const msDeadline = isPostContractStatus(data?.status)
+                            ? formatMsSubmissionDeadline(data?.ms_submission_deadline)
+                            : undefined;
+                          if (!latestContract?.stages) {
+                            return (
+                              <AgreementCard
+                                heading="Contract"
+                                stage={latestContract || undefined}
+                                fallback={latestContract || undefined}
+                                expired={isContractExpired}
+                                shared={shared}
+                                msDeadline={msDeadline}
+                                onView={
+                                  latestContract
+                                    ? () => setPdfView({ title: "Contract Document" })
+                                    : undefined
+                                }
+                              />
+                            );
+                          }
+                          const contractLabel =
+                            latestContract.contract_type === "editor"
+                              ? "Editor Contract"
+                              : "Author Contract";
+                          const contractStage = latestContract.stages.author_contract;
+                          const coSigners = contractStage?.contract_data?.co_signer_urls || [];
+                          return (
+                            <>
+                              <AgreementCard
+                                heading="Publishing Agreement"
+                                stage={latestContract.stages.publishing_agreement}
+                                fallback={latestContract}
+                                shared={shared}
+                                onView={() =>
+                                  setPdfView({
+                                    stage: "publishing_agreement",
+                                    title: "Publishing Agreement",
+                                  })
+                                }
+                              />
+                              <AgreementCard
+                                heading={contractLabel}
+                                stage={contractStage}
+                                fallback={latestContract}
+                                shared={shared}
+                                msDeadline={msDeadline}
+                                onView={() =>
+                                  setPdfView({ stage: "author_contract", title: contractLabel })
+                                }
+                              >
+                                {!contractStage?.locked && coSigners.length > 0 && (
+                                  <CoSignerLinks
+                                    ticket={ticket}
+                                    coSigners={coSigners}
+                                    heading="Generate and share these links with co-authors who need to sign the contract."
+                                  />
                                 )}
-                            </dl>
-                          )}
-                          <div className="mt-10 grid grid-cols-2 gap-8 pt-4 font-sans text-xs text-stone-500">
-                            <div className="border-t border-stone-300 pt-2">Publisher</div>
-                            <div className="border-t border-stone-300 pt-2 text-right">Author</div>
-                          </div>
-                        </div>
-                        <p className="mt-4 text-center font-sans text-xs text-stone-500">
-                          Preview — full contract sent to author by email
+                              </AgreementCard>
+                            </>
+                          );
+                        })()}
+                        <p className="text-center font-sans text-xs text-stone-500">
+                          Preview — full documents are sent to the author by email
                         </p>
-
-                        {latestContract && (
-                          <div className="mt-6 flex justify-center">
-                            <button
-                              type="button"
-                              onClick={() => setPdfOpen(true)}
-                              className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 font-sans text-sm font-semibold text-stone-800 hover:border-stone-300 hover:bg-stone-50"
-                            >
-                              <Eye className="h-4 w-4 text-stone-500" />
-                              View Contract Document
-                            </button>
-                          </div>
-                        )}
                       </div>
                     </Card>
 
@@ -5446,7 +5476,13 @@ function ProposalDetailPage() {
           </div>
         </div>
       )}
-      <ContractPdfModal ticket={ticket} open={pdfOpen} onClose={() => setPdfOpen(false)} />
+      <ContractPdfModal
+        ticket={ticket}
+        open={!!pdfView}
+        stage={pdfView?.stage}
+        title={pdfView?.title}
+        onClose={() => setPdfView(null)}
+      />
       <Dialog open={!!previewDoc} onOpenChange={(open) => !open && setPreviewDoc(null)}>
         <DialogContent className="max-w-5xl p-0 sm:max-w-5xl">
           <DialogHeader className="flex flex-row items-center justify-between border-b border-stone-200 px-5 py-3">

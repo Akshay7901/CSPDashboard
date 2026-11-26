@@ -274,10 +274,21 @@ export type CoSignerUrl = {
 };
 
 export type ContractStageInfo = {
+  id?: number;
+  contract_version?: number;
+  contract_type?: string;
+  contract_stage?: string;
   status?: string;
   locked?: boolean;
+  docusign_status?: string;
+  docusign_sent_at?: string;
+  docusign_completed_at?: string | null;
+  docusign_declined_at?: string | null;
   docusign_expires_at?: string;
   docusign_signed_at?: string;
+  recipient_name?: string;
+  recipient_email?: string;
+  created_at?: string;
   // Author-facing shape: co-signer links live directly on the stage.
   co_signer_urls?: CoSignerUrl[];
   // Admin/DR-facing shape: the same data nested under contract_data.
@@ -357,8 +368,14 @@ export async function getTwoStageContract(ticket: string): Promise<TwoStageContr
   return null;
 }
 
-export async function fetchContractPdfBlob(ticket: string): Promise<string> {
-  const res = await proposalApiFetch(`/${encodeURIComponent(ticket)}/contract/document`, {
+/**
+ * Fetches a contract PDF as a blob URL. `stage` ("publishing_agreement" /
+ * "author_contract") picks one document of a two-stage contract, the same
+ * way /contract/signing-url takes it; omit it for the default document.
+ */
+export async function fetchContractPdfBlob(ticket: string, stage?: string): Promise<string> {
+  const qs = stage ? `?stage=${encodeURIComponent(stage)}` : "";
+  const res = await proposalApiFetch(`/${encodeURIComponent(ticket)}/contract/document${qs}`, {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`Failed to fetch PDF (${res.status})`);

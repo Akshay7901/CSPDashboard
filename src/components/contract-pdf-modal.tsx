@@ -6,10 +6,15 @@ export function ContractPdfModal({
   ticket,
   open,
   onClose,
+  stage,
+  title = "Contract Document",
 }: {
   ticket: string;
   open: boolean;
   onClose: () => void;
+  /** Which document of a two-stage contract to show; default document if omitted. */
+  stage?: string;
+  title?: string;
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +28,7 @@ export function ContractPdfModal({
       setLoading(true);
       setError(null);
       try {
-        const u = await fetchContractPdfBlob(ticket);
+        const u = await fetchContractPdfBlob(ticket, stage);
         if (cancelled) {
           URL.revokeObjectURL(u);
           return;
@@ -41,16 +46,14 @@ export function ContractPdfModal({
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       setUrl(null);
     };
-  }, [open, ticket]);
+  }, [open, ticket, stage]);
 
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3">
-          <h2 className="font-serif text-lg font-bold text-stone-900">
-            Contract Document
-          </h2>
+          <h2 className="font-serif text-lg font-bold text-stone-900">{title}</h2>
           <button
             type="button"
             onClick={onClose}
