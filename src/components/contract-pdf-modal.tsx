@@ -42,7 +42,9 @@ function PdfPane({ ticket, stage, title }: { ticket: string; stage?: string; tit
   }, [ticket, stage]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-stone-100">
+    // Absolutely fills its (relative) slot so the iframe always gets the
+    // pane's full height — h-full alone collapsed inside flex/grid parents.
+    <div className="absolute inset-0 flex flex-col bg-stone-100">
       {loading && (
         <div className="flex flex-1 items-center justify-center font-sans text-sm text-stone-500">
           Loading {title}…
@@ -104,17 +106,20 @@ export function ContractDocumentsModal({
           className={`min-h-0 flex-1 ${
             multi
               ? "grid grid-cols-1 grid-rows-2 divide-y divide-stone-200 lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0"
-              : ""
+              : "flex flex-col"
           }`}
         >
           {documents.map((d) => (
-            <div key={d.stage || d.title} className="flex min-h-0 flex-col">
+            <div
+              key={d.stage || d.title}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
               {multi && (
-                <p className="border-b border-stone-200 bg-white px-4 py-2 font-sans text-sm font-semibold text-stone-800">
+                <p className="shrink-0 border-b border-stone-200 bg-white px-4 py-2 font-sans text-sm font-semibold text-stone-800">
                   {d.title}
                 </p>
               )}
-              <div className="min-h-0 flex-1">
+              <div className="relative min-h-0 flex-1">
                 <PdfPane ticket={ticket} stage={d.stage} title={d.title} />
               </div>
             </div>
