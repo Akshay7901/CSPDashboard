@@ -2516,16 +2516,18 @@ function ContractIssuedView({
     return (
       <div
         key={stageKey}
+        // Locked cards mute their text only (not the whole card), so the
+        // View button stays fully usable-looking — viewing is never locked.
         className={`rounded-xl border p-4 sm:p-5 ${
           locked && !signed
-            ? "border-stone-200 bg-stone-50 opacity-70"
+            ? "border-stone-200 bg-stone-50"
             : signed
               ? "border-emerald-200 bg-emerald-50/60"
               : "border-violet-200 bg-white"
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
+          <div className={`min-w-0 ${locked && !signed ? "opacity-70" : ""}`}>
             <p className="font-sans text-sm font-bold text-stone-900">{cardTitle}</p>
             {stage?.docusign_expires_at && !signed && (
               <p className="mt-0.5 font-sans text-xs text-stone-500">
