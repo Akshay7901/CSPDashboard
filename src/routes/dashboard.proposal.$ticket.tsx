@@ -3280,6 +3280,12 @@ function ProposalDetailPage() {
                                 stage={latestContract.stages.publishing_agreement}
                                 fallback={latestContract}
                                 shared={shared}
+                                onView={() =>
+                                  setPdfView({
+                                    stage: "publishing_agreement",
+                                    title: "Publishing Agreement",
+                                  })
+                                }
                               />
                               <AgreementCard
                                 heading={contractLabel}
@@ -3287,6 +3293,9 @@ function ProposalDetailPage() {
                                 fallback={latestContract}
                                 shared={shared}
                                 msDeadline={msDeadline}
+                                onView={() =>
+                                  setPdfView({ stage: "author_contract", title: contractLabel })
+                                }
                               >
                                 {!contractStage?.locked && coSigners.length > 0 && (
                                   <CoSignerLinks
@@ -3296,36 +3305,6 @@ function ProposalDetailPage() {
                                   />
                                 )}
                               </AgreementCard>
-                              {/* Both document buttons together, below the two cards. */}
-                              <div className="flex flex-wrap justify-center gap-3">
-                                {latestContract.stages.publishing_agreement && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPdfView({
-                                        stage: "publishing_agreement",
-                                        title: "Publishing Agreement",
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 font-sans text-sm font-semibold text-stone-800 hover:border-stone-300 hover:bg-stone-50"
-                                  >
-                                    <Eye className="h-4 w-4 text-stone-500" />
-                                    View Publishing Agreement
-                                  </button>
-                                )}
-                                {contractStage && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPdfView({ stage: "author_contract", title: contractLabel })
-                                    }
-                                    className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 font-sans text-sm font-semibold text-stone-800 hover:border-stone-300 hover:bg-stone-50"
-                                  >
-                                    <Eye className="h-4 w-4 text-stone-500" />
-                                    View {contractLabel}
-                                  </button>
-                                )}
-                              </div>
                             </>
                           );
                         })()}
