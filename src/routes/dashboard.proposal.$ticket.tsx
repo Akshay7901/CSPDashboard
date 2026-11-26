@@ -1203,7 +1203,9 @@ function ProposalDetailPage() {
       if (subtitleChanged && enteredSubtitle) {
         payload.subtitle = enteredSubtitle;
       }
-      if (contractAmendments.trim()) payload.addendum = contractAmendments.trim();
+      // The backend reads the addendum as `addendum_text` (stored in
+      // contract_data and on each stage); `addendum` was silently ignored.
+      if (contractAmendments.trim()) payload.addendum_text = contractAmendments.trim();
       if (contractNote.trim()) {
         payload.notes = contractNote.trim();
       }

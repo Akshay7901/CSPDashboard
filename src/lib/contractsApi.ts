@@ -100,6 +100,13 @@ function fromVersionEntry(v: Record<string, unknown>): ContractDetail {
     recipient_email: primary.recipient_email as string | undefined,
     recipient_name: primary.recipient_name as string | undefined,
     created_at: (v.created_at ?? primary.created_at) as string | undefined,
+    // Sent as addendum_text; the API returns it on the stage and in
+    // contract_data. Exposed as `addendum`, which the pages read.
+    addendum:
+      ((primary.addendum_text ??
+        (primary.contract_data as Record<string, unknown> | undefined)?.addendum_text ??
+        v.addendum_text ??
+        v.addendum) as string | null | undefined) || undefined,
     publishing_agreement_signed:
       (v.publishing_agreement_signed as boolean | undefined) ??
       (pa ? String(pa.status).toLowerCase() === "signed" : undefined),
@@ -130,9 +137,20 @@ export async function getContract(ticket: string): Promise<ContractDetail[]> {
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   const versions = extractVersions(body);
   if (versions.length) return versions;
-  if (Array.isArray(body.contracts)) return body.contracts as ContractDetail[];
+  // Older shapes: surface addendum_text as `addendum` like the versions path.
+  const withAddendum = (c: ContractDetail): ContractDetail => {
+    const raw = c as ContractDetail & {
+      addendum_text?: string | null;
+      contract_data?: { addendum_text?: string | null };
+    };
+    return {
+      ...c,
+      addendum: c.addendum || raw.addendum_text || raw.contract_data?.addendum_text || undefined,
+    };
+  };
+  if (Array.isArray(body.contracts)) return (body.contracts as ContractDetail[]).map(withAddendum);
   if (body.contract && typeof body.contract === "object") {
-    return [body.contract as ContractDetail];
+    return [withAddendum(body.contract as ContractDetail)];
   }
   // Newer two-stage payloads return the contract fields at the top level
   // (no `contract` / `contracts` wrapper). Treat that as a single contract.
@@ -148,7 +166,7 @@ export async function getContract(ticket: string): Promise<ContractDetail[]> {
     inner.docusign_envelope_id ||
     inner.contract_type
   ) {
-    return [inner as ContractDetail];
+    return [withAddendum(inner as ContractDetail)];
   }
   return [];
 }
