@@ -33,7 +33,7 @@ import {
   type TwoStageContract,
 } from "@/lib/contractsApi";
 import { getQueries, raiseQuery } from "@/lib/contractsApi";
-import { ContractPdfModal } from "@/components/contract-pdf-modal";
+import { ContractDocumentsModal, type ContractDocumentRef } from "@/components/contract-pdf-modal";
 import { CoSignerLinks } from "@/components/co-signer-links";
 import { ContractQueries } from "@/components/contract-queries";
 import { AuthorMetadataPanel } from "@/components/author-metadata-panel";
@@ -2139,7 +2139,7 @@ function ContractIssuedView({
   >(null);
   const [loading, setLoading] = useState(true);
   // Which contract document is open in the viewer (null = closed).
-  const [pdfView, setPdfView] = useState<{ stage?: string; title: string } | null>(null);
+  const [pdfView, setPdfView] = useState<ContractDocumentRef[] | null>(null);
   const [signError, setSignError] = useState<string | null>(null);
   const [signLoading, setSignLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -2489,6 +2489,21 @@ function ContractIssuedView({
     return { cls: "border-blue-200 bg-blue-100 text-blue-800", label: "Awaiting Signature" };
   };
 
+  // The Publishing Agreement refers to schedules in the contract, so the
+  // author can always open both together — even before signing, and even
+  // while the contract is still locked for signing.
+  const contractDocLabel = contract?.contract_type === "editor" ? "Editor Contract" : "Contract";
+  const bothDocuments = (): ContractDocumentRef[] =>
+    (
+      [
+        twoStage?.stages?.publishing_agreement && {
+          stage: "publishing_agreement",
+          title: "Publishing Agreement",
+        },
+        twoStage?.stages?.author_contract && { stage: "author_contract", title: contractDocLabel },
+      ] as (ContractDocumentRef | undefined)[]
+    ).filter((d): d is ContractDocumentRef => !!d);
+
   const renderStageCard = (
     stageKey: "publishing_agreement" | "author_contract",
     cardTitle: string,
@@ -2518,12 +2533,25 @@ function ContractIssuedView({
               </p>
             )}
           </div>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-sans text-xs font-semibold ${badge.cls}`}
-          >
-            {signed && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
-            {badge.label}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-sans text-xs font-semibold ${badge.cls}`}
+            >
+              {signed && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+              {badge.label}
+            </span>
+            {/* Viewing is always allowed — only signing is locked. */}
+            {stage && (
+              <button
+                type="button"
+                onClick={() => setPdfView([{ stage: stageKey, title: cardTitle }])}
+                className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-white px-2.5 py-1 font-sans text-xs font-semibold text-stone-700 hover:bg-stone-50"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                View
+              </button>
+            )}
+          </div>
         </div>
         {!signed && (
           <div className="mt-3">
@@ -2666,9 +2694,21 @@ function ContractIssuedView({
         // Two-stage contract: list both signed documents, each viewable.
         <div className="bg-stone-50/40 px-6 pb-6 sm:px-10 md:px-14">
           <div className="mx-auto w-full max-w-lg overflow-hidden rounded-xl border border-stone-200 bg-white">
-            <p className="border-b border-stone-200 px-5 py-3 font-sans text-sm font-semibold uppercase tracking-wide text-black">
-              Your signed documents
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-5 py-3">
+              <p className="font-sans text-sm font-semibold uppercase tracking-wide text-black">
+                Your signed documents
+              </p>
+              {bothDocuments().length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setPdfView(bothDocuments())}
+                  className="inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-violet-700 hover:underline"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  View both together
+                </button>
+              )}
+            </div>
             <ul className="divide-y divide-stone-200">
               {(
                 [
@@ -2694,7 +2734,7 @@ function ContractIssuedView({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPdfView({ stage: stageKey, title: label })}
+                        onClick={() => setPdfView([{ stage: stageKey, title: label }])}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 font-sans text-xs font-semibold text-stone-700 hover:bg-stone-50"
                       >
                         <Eye className="h-3.5 w-3.5" />
@@ -2711,7 +2751,7 @@ function ContractIssuedView({
         <div className="bg-stone-50/40 px-6 pb-6 text-center">
           <button
             type="button"
-            onClick={() => setPdfView({ title: "Contract Document" })}
+            onClick={() => setPdfView([{ title: "Contract Document" }])}
             className="font-sans text-xs text-slate-400 hover:text-slate-600 hover:underline"
           >
             Download full contract for complete terms and conditions
@@ -2730,11 +2770,10 @@ function ContractIssuedView({
         </div>
       </div>
 
-      <ContractPdfModal
+      <ContractDocumentsModal
         open={!!pdfView}
         ticket={ticket}
-        stage={pdfView?.stage}
-        title={pdfView?.title}
+        documents={pdfView || []}
         onClose={() => setPdfView(null)}
       />
     </section>
@@ -3043,6 +3082,22 @@ function ContractIssuedView({
             )}
             {twoStage?.stages && (
               <div className="mt-5 space-y-4 text-left">
+                {bothDocuments().length > 1 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white px-4 py-3">
+                    <p className="min-w-0 flex-1 font-sans text-xs text-stone-600">
+                      The Publishing Agreement refers to schedules in the {contractDocLabel}. Read
+                      them side by side before signing — sign the Publishing Agreement first.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setPdfView(bothDocuments())}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 font-sans text-xs font-semibold text-violet-800 hover:bg-violet-100"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      View both documents together
+                    </button>
+                  </div>
+                )}
                 {renderStageCard(
                   "publishing_agreement",
                   "Publishing Agreement",
@@ -3325,11 +3380,10 @@ function ContractIssuedView({
         </div>
       )}
 
-      <ContractPdfModal
-        ticket={ticket}
+      <ContractDocumentsModal
         open={!!pdfView}
-        stage={pdfView?.stage}
-        title={pdfView?.title}
+        ticket={ticket}
+        documents={pdfView || []}
         onClose={() => setPdfView(null)}
       />
     </section>
