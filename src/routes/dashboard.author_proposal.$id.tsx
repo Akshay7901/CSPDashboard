@@ -2138,7 +2138,8 @@ function ContractIssuedView({
     "publishing_agreement" | "author_contract" | null
   >(null);
   const [loading, setLoading] = useState(true);
-  const [pdfOpen, setPdfOpen] = useState(false);
+  // Which contract document is open in the viewer (null = closed).
+  const [pdfView, setPdfView] = useState<{ stage?: string; title: string } | null>(null);
   const [signError, setSignError] = useState<string | null>(null);
   const [signLoading, setSignLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -2661,16 +2662,62 @@ function ContractIssuedView({
         </div>
       </div>
 
-      {/* Download link below card */}
-      <div className="bg-stone-50/40 px-6 pb-6 text-center">
-        <button
-          type="button"
-          onClick={() => setPdfOpen(true)}
-          className="font-sans text-xs text-slate-400 hover:text-slate-600 hover:underline"
-        >
-          Download full contract for complete terms and conditions
-        </button>
-      </div>
+      {twoStage?.stages ? (
+        // Two-stage contract: list both signed documents, each viewable.
+        <div className="bg-stone-50/40 px-6 pb-6 sm:px-10 md:px-14">
+          <div className="mx-auto w-full max-w-lg overflow-hidden rounded-xl border border-stone-200 bg-white">
+            <p className="border-b border-stone-200 px-5 py-3 font-sans text-sm font-semibold uppercase tracking-wide text-black">
+              Your signed documents
+            </p>
+            <ul className="divide-y divide-stone-200">
+              {(
+                [
+                  ["publishing_agreement", "Publishing Agreement", twoStage.stages.publishing_agreement],
+                  [
+                    "author_contract",
+                    contract.contract_type === "editor" ? "Editor Contract" : "Author Contract",
+                    twoStage.stages.author_contract,
+                  ],
+                ] as const
+              )
+                .filter(([, , stage]) => !!stage)
+                .map(([stageKey, label, stage]) => {
+                  const signedAt = stage?.docusign_signed_at || stage?.docusign_completed_at;
+                  return (
+                    <li key={stageKey} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                      <div className="min-w-0">
+                        <p className="font-sans text-sm font-semibold text-stone-900">{label}</p>
+                        <p className="mt-0.5 inline-flex items-center gap-1 font-sans text-xs text-emerald-700">
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                          {signedAt ? `Signed ${formatDate(signedAt)}` : "Signed"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPdfView({ stage: stageKey, title: label })}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 font-sans text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        View
+                      </button>
+                    </li>
+                  );
+                })}
+            </ul>
+          </div>
+        </div>
+      ) : (
+        /* Single (legacy) contract: one link to the full document. */
+        <div className="bg-stone-50/40 px-6 pb-6 text-center">
+          <button
+            type="button"
+            onClick={() => setPdfView({ title: "Contract Document" })}
+            className="font-sans text-xs text-slate-400 hover:text-slate-600 hover:underline"
+          >
+            Download full contract for complete terms and conditions
+          </button>
+        </div>
+      )}
 
       {/* Welcome Footer (inside card) */}
       <div className="flex items-start gap-2.5 border-t border-emerald-900/20 bg-emerald-900/5 px-6 py-4">
@@ -2683,7 +2730,13 @@ function ContractIssuedView({
         </div>
       </div>
 
-      <ContractPdfModal open={pdfOpen} ticket={ticket} onClose={() => setPdfOpen(false)} />
+      <ContractPdfModal
+        open={!!pdfView}
+        ticket={ticket}
+        stage={pdfView?.stage}
+        title={pdfView?.title}
+        onClose={() => setPdfView(null)}
+      />
     </section>
   ) : isDeclined ? (
     <section className="mt-6 overflow-hidden rounded-2xl border-2 border-rose-200 bg-white shadow-sm">
@@ -3272,7 +3325,13 @@ function ContractIssuedView({
         </div>
       )}
 
-      <ContractPdfModal ticket={ticket} open={pdfOpen} onClose={() => setPdfOpen(false)} />
+      <ContractPdfModal
+        ticket={ticket}
+        open={!!pdfView}
+        stage={pdfView?.stage}
+        title={pdfView?.title}
+        onClose={() => setPdfView(null)}
+      />
     </section>
   );
 }
