@@ -206,7 +206,24 @@ const mapApiProposal = (p: ApiProposal): ProposalRow => {
     assignsList.find(
       (a) => !/complete|returned|done/i.test(a.peer_reviewer_status || a.display_status || ""),
     ) || assignsList[0];
-  const origTitle = (p.title || "").trim();
+  // Some list rows (seen on edited collections once a contract is issued)
+  // come back with an empty `title` and a role word ("Editor") as the
+  // author. Fall back to the proposal's own form data in that case.
+  const cdTitle = (
+    cd.main_title ||
+    cd.title ||
+    cd.proposal_title ||
+    cd.book_title ||
+    ""
+  ).trim();
+  const cdAuthor = (
+    cd.corresponding_author_name ||
+    [cd.author_first_name, cd.author_last_name].filter(Boolean).join(" ") ||
+    ""
+  ).trim();
+  const listAuthor = (p.corresponding_author || "").trim();
+  const authorIsRoleWord = /^(editor|author|co-?editor|contributor)$/i.test(listAuthor);
+  const origTitle = (p.title || cdTitle || "").trim();
   const origSubtitle = ((cd as Record<string, string | undefined>).sub_title || "").trim();
   const rawProposedTitle = (cd.proposed_title || cd.proposed_book_title || "").trim();
   const rawProposedSubtitle = (
@@ -217,15 +234,19 @@ const mapApiProposal = (p: ApiProposal): ProposalRow => {
   ).trim();
   return {
     id: p.ticket_number,
-    title: p.title,
+    title: origTitle,
     proposedTitle:
       rawProposedTitle && rawProposedTitle !== origTitle ? rawProposedTitle : undefined,
     proposedSubtitle:
       rawProposedSubtitle && rawProposedSubtitle !== origSubtitle ? rawProposedSubtitle : undefined,
     kind: "Proposal",
-    authorName: p.corresponding_author || displayNameFromEmail(p.email || ""),
-    authorAffiliation: institution || p.email || "",
-    country: p.country || "—",
+    authorName:
+      (!authorIsRoleWord && listAuthor) ||
+      cdAuthor ||
+      displayNameFromEmail(p.email || cd.email || "") ||
+      listAuthor,
+    authorAffiliation: institution || p.email || cd.email || "",
+    country: p.country || cd.country || "—",
     institution,
     subject,
     submittedAt: p.submitted_at,
