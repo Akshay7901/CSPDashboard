@@ -262,7 +262,7 @@ const PILLS: { key: PillKey; label: string; dot: string; match: (p: LocalProposa
   },
   {
     key: "peer_review",
-    label: "Peer Review",
+    label: "Proposal Review",
     dot: "bg-sky-500",
     match: (p) => p.status === "in_review",
   },
