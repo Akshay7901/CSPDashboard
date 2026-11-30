@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { bookTypeLabel } from "@/lib/bookTypeApi";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ChevronLeft,
@@ -910,7 +911,7 @@ function ProposalBody({ proposal }: { proposal: ProposalState }) {
   const [previewFile, setPreviewFile] = useState<ManuscriptFile | null>(null);
   const title = contractTitleOverride || cd.main_title || proposal.ticket;
   const subtitle = contractSubtitleOverride || cd.sub_title;
-  const kind = cd.book_type || "Proposal";
+  const kind = bookTypeLabel(cd.book_type) || "Proposal";
   const files = cd.manuscript_files || {};
   const normalizeFileValue = (v: any, fallbackLabel: string): ManuscriptFile | null => {
     if (v && typeof v === "object" && (v.url || v.file_url)) {
@@ -2391,7 +2392,7 @@ function ContractIssuedView({
       row.value !== undefined && row.value !== null && String(row.value).trim() !== "",
   );
 
-  const formatLabel = contract.contract_type === "editor" ? "Edited Volume" : "Monograph";
+  const formatLabel = contract.contract_type === "editor" ? "Edited Collection" : "Monograph";
   const expectedCompletion = formatMonthYear(
     cd.estimated_completion_date || cd.expected_completion_date,
   );

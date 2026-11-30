@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { bookTypeLabel } from "@/lib/bookTypeApi";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bell,
@@ -198,7 +199,7 @@ type ApiProposalItem = {
 function toProposal(p: ApiProposalItem): LocalProposal {
   const cd = p.current_data || {};
   const title = p.title || cd.main_title || p.ticket_number;
-  const kind = cd.book_type || cd.proposal_type || "Proposal";
+  const kind = bookTypeLabel(cd.book_type) || cd.proposal_type || "Proposal";
   const origTitle = (cd.main_title || p.title || "").trim();
   const origSubtitle = ((cd as Record<string, string | undefined>).sub_title || "").trim();
   const rawPT = (cd.proposed_title || cd.proposed_book_title || "").trim();

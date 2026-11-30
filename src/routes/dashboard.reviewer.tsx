@@ -1,4 +1,5 @@
 import { createFileRoute, Link, Outlet, useMatchRoute, useNavigate } from "@tanstack/react-router";
+import { bookTypeLabel } from "@/lib/bookTypeApi";
 import { useCallback, useEffect, useState } from "react";
 import {
   ChevronRight,
@@ -259,7 +260,7 @@ function ReviewerDashboard() {
             id: d.ticket_number,
             proposalId: d.ticket_number,
             subject: cd.discipline || cd.subject_area || "General",
-            kind: cd.book_type || cd.proposal_type || "Proposal",
+            kind: bookTypeLabel(cd.book_type) || cd.proposal_type || "Proposal",
             title: cd.main_title || d.ticket_number,
             subtitle: cd.subtitle,
             proposedTitle: (() => {

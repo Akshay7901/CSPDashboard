@@ -13,10 +13,12 @@ export function toBookTypeValue(raw?: string | null): BookTypeValue {
 }
 
 // Backend slugs → display labels; anything else is shown as stored.
+// The backend value stays "edited-volume"; it's displayed as
+// "Edited Collection" everywhere.
 export function bookTypeLabel(raw?: string | null): string {
   const s = (raw || "").trim();
   if (/^monograph$/i.test(s)) return "Monograph";
-  if (/^edited[-_ ]?volume$/i.test(s)) return "Edited Volume";
+  if (/^edited[-_ ]?(volume|collection)$/i.test(s)) return "Edited Collection";
   return s;
 }
 

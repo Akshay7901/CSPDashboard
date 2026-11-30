@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { bookTypeLabel } from "@/lib/bookTypeApi";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, LogOut, ChevronRight, FileText, Download, CheckCircle2, Eye, Menu } from "lucide-react";
 import {
@@ -1403,7 +1404,7 @@ function ProposalDetails({
 
       {/* Type / Word Count / Completion — same cards as the author page */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-        <StatCard label="Type" value={cd.book_type || "—"} />
+        <StatCard label="Type" value={bookTypeLabel(cd.book_type) || "—"} />
         <StatCard
           label="Word Count"
           value={formatNumber(revisedText(revisionUpdates.word_count, cd.word_count)) || "—"}
@@ -1935,7 +1936,7 @@ function ProposalDetails({
       <Section title="Submission Info" flush>
         <FieldRows cols={2}>
           <Field label="Ref" value={cd.website_reference_number || proposal.ticket} />
-          <Field label="Type" value={cd.book_type || "—"} />
+          <Field label="Type" value={bookTypeLabel(cd.book_type) || "—"} />
           <Field label="Submitted" value={formatDate(proposal.submittedAt)} />
           <Field label="Updated" value={formatDate(proposal.updatedAt)} />
           {cd.source && (

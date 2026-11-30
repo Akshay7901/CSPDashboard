@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { bookTypeLabel } from "@/lib/bookTypeApi";
 import {
   Dialog,
   DialogContent,
@@ -3246,7 +3247,7 @@ function ProposalDetailPage() {
                             author:
                               latestContract?.recipient_name || cd.corresponding_author_name || "—",
                             title: latestContract?.title || cd.main_title || title,
-                            format: cd.book_type,
+                            format: bookTypeLabel(cd.book_type) || undefined,
                             completion: cd.expected_completion_date,
                           };
                           const msDeadline = isPostContractStatus(data?.status)
@@ -5246,7 +5247,7 @@ function ProposalDetailPage() {
                           />
                           <span>
                             <span className="block font-sans text-sm font-semibold text-stone-900">
-                              Edited Volume
+                              Edited Collection
                             </span>
                             <span className="block font-sans text-xs text-stone-500">
                               Issues an Editor Contract
@@ -5259,7 +5260,7 @@ function ProposalDetailPage() {
                         if (contractType === expectedType || contractTypeWarningDismissed) {
                           return null;
                         }
-                        const recordedAs = expectedType === "editor" ? "edited volume" : "monograph";
+                        const recordedAs = expectedType === "editor" ? "edited collection" : "monograph";
                         const issuingAs = contractType === "editor" ? "Editor" : "Author";
                         return (
                           <div className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">

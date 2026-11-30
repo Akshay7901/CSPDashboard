@@ -16,7 +16,7 @@ import {
 } from "@/lib/bookTypeApi";
 
 /**
- * Book type label with an inline Monograph ↔ Edited Volume switcher.
+ * Book type label with an inline Monograph ↔ Edited Collection switcher.
  * The edit control only renders when `canEdit` (decision reviewers / admins).
  */
 export function BookTypeEditor({
@@ -80,7 +80,7 @@ export function BookTypeEditor({
             className="rounded-lg border border-stone-300 bg-white px-2 py-1 font-sans text-sm font-medium text-stone-900 focus:border-stone-400 focus:outline-none focus:ring-2 focus:ring-stone-100"
           >
             <option value="monograph">Monograph</option>
-            <option value="edited-volume">Edited Volume</option>
+            <option value="edited-volume">Edited Collection</option>
           </select>
           <button
             type="button"
