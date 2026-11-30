@@ -61,6 +61,44 @@ export type QueryThreadResponse = {
   queries?: ContractQueryEntry[];
 };
 
+// The app keys stage 2 as "author_contract", but the backend keys it by
+// contract type ("editor_contract" for editor contracts) and expects that
+// key back in ?stage=. Remember the real key per ticket when a contract is
+// loaded so stage requests send what the backend knows.
+const stage2KeyByTicket = new Map<string, string>();
+
+function rememberStage2Key(ticket: string, stages: Record<string, unknown> | undefined) {
+  if (!stages || typeof stages !== "object") return;
+  if (stages.editor_contract && !stages.author_contract) {
+    stage2KeyByTicket.set(ticket, "editor_contract");
+  } else if (stages.author_contract) {
+    stage2KeyByTicket.set(ticket, "author_contract");
+  }
+}
+
+function apiStage(ticket: string, stage?: string): string | undefined {
+  if (stage === "author_contract") return stage2KeyByTicket.get(ticket) || stage;
+  return stage;
+}
+
+function rememberFromBody(ticket: string, body: Record<string, unknown>) {
+  const data = body.data as Record<string, unknown> | undefined;
+  const versions = (body.versions || data?.versions) as unknown;
+  if (Array.isArray(versions)) {
+    const latest = [...(versions as Record<string, unknown>[])].sort(
+      (a, b) => ((b.contract_version as number) || 0) - ((a.contract_version as number) || 0),
+    )[0];
+    rememberStage2Key(ticket, latest?.stages as Record<string, unknown> | undefined);
+    return;
+  }
+  for (const inner of [body, body.contract, data, data?.contract]) {
+    if (!inner || typeof inner !== "object") continue;
+    const o = inner as Record<string, unknown>;
+    if (o.stages) return rememberStage2Key(ticket, o.stages as Record<string, unknown>);
+    if (o.author_contract || o.editor_contract) return rememberStage2Key(ticket, o);
+  }
+}
+
 function authHeaders(): HeadersInit {
   const token = getPortalToken();
   return {
@@ -135,6 +173,7 @@ export async function getContract(ticket: string): Promise<ContractDetail[]> {
   });
   if (!res.ok) return [];
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  rememberFromBody(ticket, body);
   const versions = extractVersions(body);
   if (versions.length) return versions;
   // Older shapes: surface addendum_text as `addendum` like the versions path.
@@ -189,7 +228,11 @@ export async function raiseQuery(
   const res = await proposalApiFetch(`/${encodeURIComponent(ticket)}/contract/query`, {
     method: "POST",
     headers: authHeaders(),
-    body: JSON.stringify({ query_text, category, ...(stage ? { stage } : {}) }),
+    body: JSON.stringify({
+      query_text,
+      category,
+      ...(stage ? { stage: apiStage(ticket, stage) } : {}),
+    }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) throw new Error((body.error as string) || `Failed (${res.status})`);
@@ -230,7 +273,8 @@ export async function declineContract(ticket: string, reason: string) {
 }
 
 export async function getSigningUrl(ticket: string, stage?: string): Promise<string> {
-  const qs = stage ? `?stage=${encodeURIComponent(stage)}` : "";
+  const s = apiStage(ticket, stage);
+  const qs = s ? `?stage=${encodeURIComponent(s)}` : "";
   const res = await proposalApiFetch(
     `/${encodeURIComponent(ticket)}/contract/signing-url${qs}`,
     { headers: authHeaders() },
@@ -336,6 +380,7 @@ export async function getTwoStageContract(ticket: string): Promise<TwoStageContr
   });
   if (!res.ok) return null;
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  rememberFromBody(ticket, body);
   const versions = extractVersions(body);
   if (versions.length) {
     const latest = versions[0];
@@ -392,10 +437,22 @@ export async function getTwoStageContract(ticket: string): Promise<TwoStageContr
  * way /contract/signing-url takes it; omit it for the default document.
  */
 export async function fetchContractPdfBlob(ticket: string, stage?: string): Promise<string> {
-  const qs = stage ? `?stage=${encodeURIComponent(stage)}` : "";
-  const res = await proposalApiFetch(`/${encodeURIComponent(ticket)}/contract/document${qs}`, {
-    headers: authHeaders(),
-  });
+  const fetchDoc = (s?: string) =>
+    proposalApiFetch(
+      `/${encodeURIComponent(ticket)}/contract/document${s ? `?stage=${encodeURIComponent(s)}` : ""}`,
+      { headers: authHeaders() },
+    );
+  const s = apiStage(ticket, stage);
+  let res = await fetchDoc(s);
+  // Stage 2 key not known yet (contract not loaded through this module):
+  // an editor contract 404s as "author_contract", so try its own key.
+  if (res.status === 404 && s === "author_contract") {
+    const retry = await fetchDoc("editor_contract");
+    if (retry.ok) {
+      stage2KeyByTicket.set(ticket, "editor_contract");
+      res = retry;
+    }
+  }
   if (!res.ok) throw new Error(`Failed to fetch PDF (${res.status})`);
   const blob = await res.blob();
   return URL.createObjectURL(blob);
