@@ -205,7 +205,29 @@ export async function getContract(ticket: string): Promise<ContractDetail[]> {
     inner.docusign_envelope_id ||
     inner.contract_type
   ) {
-    return [withAddendum(inner as ContractDetail)];
+    // contract_type lives on the stage in this shape, not at the top level;
+    // without it editor contracts read as author contracts ("Monograph").
+    const stages = (inner.stages || {}) as Record<string, Record<string, unknown> | undefined>;
+    const stage2 = stages.author_contract || stages.editor_contract;
+    const contract_type = ((inner.contract_type as string | undefined) ||
+      (stage2?.contract_type as string | undefined) ||
+      (stages.editor_contract ? "editor" : undefined) ||
+      (stages.publishing_agreement?.contract_type as string | undefined)) as
+      | ContractDetail["contract_type"]
+      | undefined;
+    const normalized = {
+      ...(inner as ContractDetail),
+      ...(contract_type ? { contract_type } : {}),
+      ...(inner.stages
+        ? {
+            stages: {
+              publishing_agreement: stages.publishing_agreement,
+              author_contract: stage2,
+            } as ContractDetail["stages"],
+          }
+        : {}),
+    };
+    return [withAddendum(normalized)];
   }
   return [];
 }
