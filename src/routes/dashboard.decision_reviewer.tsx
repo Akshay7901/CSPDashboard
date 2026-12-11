@@ -30,7 +30,6 @@ import {
 } from "@/lib/proposals";
 import { proposalApiFetch } from "@/lib/proposalApi";
 import { mapWithConcurrency } from "@/lib/utils";
-import { getMetadata, getMetadataQueries } from "@/lib/metadataApi";
 import {
   getProofreaderQueue,
   type ProofreaderQueueItem,
@@ -66,6 +65,11 @@ type ApiProposal = {
   ai_review_status?: string | null;
   ai_review_score?: string | number | null;
   hallucination_score?: string | number | null;
+  // Metadata stage, when the list row includes it.
+  metadata_status?: string | null;
+  metadata_approved_at?: string | null;
+  has_open_metadata_query?: boolean;
+  open_metadata_queries?: number;
   current_data?: Record<string, string | undefined>;
   assignments?:
     | Array<{
@@ -118,6 +122,8 @@ type ProposalRow = {
   aiScore?: number | null;
   hallucinationScore?: number | null;
   isResubmission?: boolean;
+  metadataPendingApproval?: boolean;
+  metadataQueryOpen?: boolean;
 };
 
 const STATUS_MAP: Record<string, StatusKey> = {
@@ -260,6 +266,8 @@ const mapApiProposal = (p: ApiProposal): ProposalRow => {
     actionRequired: p.action_required,
     currentReviewerEmail: activeAssign?.reviewer_email,
     currentReviewerStatus: activeAssign?.peer_reviewer_status || activeAssign?.display_status,
+    metadataPendingApproval: p.metadata_status === "sent_to_author" && !p.metadata_approved_at,
+    metadataQueryOpen: p.has_open_metadata_query === true || Number(p.open_metadata_queries) > 0,
     aiScore: toScore(p.ai_review_score),
     hallucinationScore: toScore(p.hallucination_score),
     isResubmission: p.is_resubmission === true,
@@ -410,8 +418,6 @@ function DecisionReviewerDashboard() {
   const [deletingTicket, setDeletingTicket] = useState<string | null>(null);
   const [deletedTickets, setDeletedTickets] = useState<Set<string>>(new Set());
   const [lockingTicket, setLockingTicket] = useState<string | null>(null);
-  const [openMetaQueryTickets, setOpenMetaQueryTickets] = useState<Set<string>>(new Set());
-  const [pendingMetaApprovalTickets, setPendingMetaApprovalTickets] = useState<Set<string>>(new Set());
 
   const handleLock = async (ticket: string) => {
     if (!confirm(`Lock proposal ${ticket} and generate production files? This cannot be undone.`)) return;
@@ -942,67 +948,22 @@ function DecisionReviewerDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fast poll while any proposal is awaiting contract signature so the DR
-  // list reflects the DocuSign webhook update within ~5s. Pauses when the
-  // tab is hidden.
-  //
-  // This used to call fetchProposals(true) on every tick — a full rebuild
-  // of the list (the default fetch plus a batched fan-out across every
-  // status). Since at least one "contract" proposal exists almost
-  // continuously for any active org, that meant re-running the entire
-  // ~13-request list build every 5 seconds, indefinitely, competing for
-  // the browser's connection pool with everything else on the page.
-  // Instead, only re-fetch the specific tickets actually awaiting
-  // signature and patch just those rows in place.
-  const apiProposalsRef = useRef(apiProposals);
-  useEffect(() => {
-    apiProposalsRef.current = apiProposals;
-  }, [apiProposals]);
   const hasPendingContract = useMemo(
     () => apiProposals.some((p) => p.status === "contract"),
     [apiProposals],
   );
+  // No per-proposal calls from the list page: while a contract is out for
+  // signature, refresh the list itself once a minute (and when the tab comes
+  // back) instead of re-fetching every "Contract Issued" proposal every 5s.
   useEffect(() => {
     if (!hasPendingContract) return;
-    const tick = async () => {
+    const tick = () => {
       if (document.visibilityState === "hidden") return;
-      const pendingTickets = apiProposalsRef.current
-        .filter((p) => p.status === "contract")
-        .map((p) => p.id);
-      if (pendingTickets.length === 0) return;
-      const headers = authHeaders();
-      const updates = await mapWithConcurrency(pendingTickets, 5, async (ticket) => {
-        try {
-          const r = await proposalApiFetch(`/${encodeURIComponent(ticket)}`, { headers });
-          if (!r.ok) return null;
-          const body = (await r.json().catch(() => ({}))) as ApiProposal;
-          return mapApiProposal(body);
-        } catch {
-          return null;
-        }
-      });
-      setApiProposals((prev) => {
-        const byId = new Map(prev.map((p) => [p.id, p]));
-        for (const updated of updates) {
-          if (!updated) continue;
-          const existing = byId.get(updated.id);
-          byId.set(
-            updated.id,
-            existing
-              ? {
-                  ...updated,
-                  aiScore: existing.aiScore,
-                  hallucinationScore: existing.hallucinationScore,
-                }
-              : updated,
-          );
-        }
-        return Array.from(byId.values());
-      });
+      void fetchProposals(true);
     };
-    const id = window.setInterval(() => void tick(), 5000);
+    const id = window.setInterval(tick, 60000);
     const onVisible = () => {
-      if (document.visibilityState === "visible") void tick();
+      if (document.visibilityState === "visible") tick();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
@@ -1135,76 +1096,17 @@ function DecisionReviewerDashboard() {
   // this whole 2-requests-per-proposal batch fetch restarted on every single
   // one of those score updates, which is what blew request counts up into
   // the thousands.
-  const relevantMetaTickets = useMemo(
-    () =>
-      apiProposals
-        .filter((p) => ["signed", "contract", "author_approved"].includes(p.status as string))
-        .map((p) => p.id),
+  // Badges come from fields on the list rows only. The list page no longer
+  // calls GET /{ticket}/metadata and /metadata/queries for every
+  // contract-stage proposal; those load on the proposal's own page.
+  const openMetaQueryTickets = useMemo(
+    () => new Set(apiProposals.filter((p) => p.metadataQueryOpen).map((p) => p.id)),
     [apiProposals],
   );
-  const relevantMetaKey = relevantMetaTickets.join(",");
-  useEffect(() => {
-    const relevant = relevantMetaTickets;
-    if (relevant.length === 0) {
-      setOpenMetaQueryTickets((prev) => (prev.size === 0 ? prev : new Set()));
-      setPendingMetaApprovalTickets((prev) => (prev.size === 0 ? prev : new Set()));
-      return;
-    }
-    let cancelled = false;
-    // Firing 2 requests per proposal for every relevant row at once (via a
-    // single Promise.all) can queue dozens of requests against the
-    // browser's ~6-per-host connection limit, starving the rest of the
-    // page. Cap concurrency and update the badges incrementally per batch
-    // so results show up progressively instead of all-or-nothing.
-    const BATCH_SIZE = 5;
-    (async () => {
-      const openIds = new Set<string>();
-      const pendingIds = new Set<string>();
-      for (let i = 0; i < relevant.length; i += BATCH_SIZE) {
-        if (cancelled) return;
-        const batch = relevant.slice(i, i + BATCH_SIZE);
-        const results = await Promise.all(
-          batch.map(async (id) => {
-            try {
-              const [queriesBody, metaRes] = await Promise.all([
-                getMetadataQueries(id),
-                getMetadata(id),
-              ]);
-              const queries = queriesBody.queries || [];
-              const respondedIds = new Set(
-                queries
-                  .filter((q) => q.type === "response" && q.parent_query_id != null)
-                  .map((q) => q.parent_query_id as number),
-              );
-              const hasOpen = queries.some(
-                (q) =>
-                  q.type === "query" &&
-                  (q.raised_by_role || "").toLowerCase() === "author" &&
-                  !respondedIds.has(q.id),
-              );
-              const meta = metaRes.data;
-              const isPendingApproval =
-                meta?.metadata_status === "sent_to_author" && !meta.approved_at;
-              return { id, hasOpen, isPendingApproval };
-            } catch {
-              return { id, hasOpen: false, isPendingApproval: false };
-            }
-          }),
-        );
-        if (cancelled) return;
-        for (const r of results) {
-          if (r.hasOpen) openIds.add(r.id);
-          if (r.isPendingApproval) pendingIds.add(r.id);
-        }
-        setOpenMetaQueryTickets(new Set(openIds));
-        setPendingMetaApprovalTickets(new Set(pendingIds));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [relevantMetaKey]);
-
+  const pendingMetaApprovalTickets = useMemo(
+    () => new Set(apiProposals.filter((p) => p.metadataPendingApproval).map((p) => p.id)),
+    [apiProposals],
+  );
   const counts = useMemo(() => {
     // Counts come from the API's authoritative status_summary (keyed by
     // raw DB status); fall back to local row counts for any bucket the
