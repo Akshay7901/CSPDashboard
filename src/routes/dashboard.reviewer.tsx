@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet, useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { bookTypeLabel } from "@/lib/bookTypeApi";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
   LogOut,
@@ -116,7 +116,12 @@ function ReviewerDashboard() {
     matchRoute({ to: "/dashboard/reviewer/submission/$id", fuzzy: true }),
   );
 
-  const loadReviewerProposals = useCallback(async (email: string, silent = false) => {
+  // Only one load runs at a time: the mount, the "back from a submission"
+  // effect, focus and visibility all trigger loads, and without this they
+  // stacked up into several copies of every request.
+  const inFlightRef = useRef<Promise<void> | null>(null);
+
+  const runLoad = useCallback(async (email: string, silent: boolean) => {
       if (!silent) setLoading(true);
       setLoadError(null);
       try {
@@ -142,23 +147,42 @@ function ReviewerDashboard() {
           "locked",
           "contract_signed",
         ];
-        const fetchList = async (qs = "") => {
-          const r = await proposalApiFetch(qs, { headers });
-          const b = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-          if (!r.ok) return { ok: false, status: r.status, error: b.error as string };
-          const arr =
-            (b.proposals as ApiProposalListItem[]) ||
-            (Array.isArray(b) ? (b as unknown as ApiProposalListItem[]) : []);
-          return { ok: true, items: arr };
+        // The list endpoint is paged (it returns only the first page when no
+        // limit is given), so walk every page or assignments go missing.
+        const PAGE = 100;
+        const MAX_PAGES = 20;
+        const fetchList = async (status = "") => {
+          const items: ApiProposalListItem[] = [];
+          const statusQs = status ? `&status=${encodeURIComponent(status)}` : "";
+          for (let page = 0; page < MAX_PAGES; page += 1) {
+            const r = await proposalApiFetch(
+              `?sort_order=desc&limit=${PAGE}&offset=${page * PAGE}${statusQs}`,
+              { headers },
+            );
+            const b = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+            if (!r.ok) {
+              if (page === 0) return { ok: false, status: r.status, error: b.error as string };
+              break;
+            }
+            const arr =
+              (b.proposals as ApiProposalListItem[]) ||
+              (Array.isArray(b) ? (b as unknown as ApiProposalListItem[]) : []);
+            items.push(...arr);
+            if (arr.length < PAGE) break;
+          }
+          return { ok: true, items };
         };
-        const defaultRes = await fetchList("");
+
+        // Default list and every status list together, not one after another.
+        const [defaultRes, ...extraResults] = await mapWithConcurrency(
+          ["", ...EXTRA_STATUSES],
+          8,
+          (s) => fetchList(s),
+        );
         if (!defaultRes.ok) {
           if (!silent) setLoadError(defaultRes.error || `Failed to load proposals (${defaultRes.status}).`);
           return;
         }
-        const extraResults = await mapWithConcurrency(EXTRA_STATUSES, 5, (s) =>
-          fetchList(`?status=${encodeURIComponent(s)}`),
-        );
         const merged = new Map<string, ApiProposalListItem>();
         for (const it of defaultRes.items || []) merged.set(it.ticket_number, it);
         for (const r of extraResults) {
@@ -170,56 +194,17 @@ function ReviewerDashboard() {
         const proposals = Array.from(merged.values());
 
         // API already scopes the list to the logged-in proposal reviewer.
-        // Assignments in the list payload may omit reviewer_email, so trust the server filter.
-        const mine = proposals.filter((p) => (p.assignments || []).length > 0);
-        void email;
+        // Some list rows omit `assignments` altogether, so only drop rows that
+        // explicitly carry an empty list; the detail call confirms the rest.
+        const mine = proposals.filter(
+          (p) => !Array.isArray(p.assignments) || p.assignments.length > 0,
+        );
 
-        const details = await mapWithConcurrency(mine, 5, async (p) => {
-          try {
-            const r = await proposalApiFetch(`/${encodeURIComponent(p.ticket_number)}`, { headers });
-            if (!r.ok) return p as ApiProposalDetail;
-            const b = (await r.json()) as ApiProposalDetail;
-            return b;
-          } catch {
-            return p as ApiProposalDetail;
-          }
-        });
-
-        // Check per-reviewer review status: submitted, draft (in progress), or none.
-        const submittedMap = new Map<string, boolean>();
-        const draftMap = new Map<string, boolean>();
-        await mapWithConcurrency(details, 5, async (d) => {
-            try {
-              const r = await proposalApiFetch(
-                `/${encodeURIComponent(d.ticket_number)}/review`,
-                { headers },
-              );
-              if (!r.ok) return;
-              const body = (await r.json()) as {
-                reviews?: Array<{
-                  reviewer_email?: string;
-                  reviewer_role?: string;
-                  is_submitted?: boolean;
-                }>;
-              };
-              const reviews = body.reviews || [];
-              const mineReview =
-                reviews.find(
-                  (rv) => rv.reviewer_email?.toLowerCase() === email.toLowerCase(),
-                ) ||
-                reviews.find((rv) => rv.reviewer_role === "peer_reviewer");
-              if (!mineReview) return;
-              if (mineReview.is_submitted) {
-                submittedMap.set(d.ticket_number, true);
-              } else {
-                draftMap.set(d.ticket_number, true);
-              }
-          } catch {
-            // ignore
-          }
-        });
-
-        const items: ReviewItem[] = details.map((d) => {
+        const toItem = (
+          d: ApiProposalDetail,
+          submitted?: boolean,
+          draft?: boolean,
+        ): ReviewItem => {
           const cd = d.current_data || {};
           const assigns = d.assignments || [];
           const myAssign =
@@ -227,12 +212,12 @@ function ReviewerDashboard() {
               (a) => a.reviewer_email?.toLowerCase() === email.toLowerCase(),
             ) || assigns[0];
           const isCompleted =
-            submittedMap.get(d.ticket_number) ||
+            submitted ||
             isCompletedStatus(myAssign?.peer_reviewer_status || myAssign?.display_status) ||
             isCompletedStatus(d.status || d.internal_status);
           const status: ReviewStatus = isCompleted
             ? "completed"
-            : draftMap.get(d.ticket_number)
+            : draft
               ? "in_progress"
               : "pending";
           const wc = cd.word_count || cd.estimated_word_count || "";
@@ -264,22 +249,18 @@ function ReviewerDashboard() {
             title: cd.main_title || d.ticket_number,
             subtitle: cd.subtitle,
             proposedTitle: (() => {
-              const raw = (
-                (cd as Record<string, string | undefined>).proposed_title ||
-                (cd as Record<string, string | undefined>).proposed_book_title ||
-                ""
-              ).trim();
+              const raw = (cdAny.proposed_title || cdAny.proposed_book_title || "").trim();
               const orig = (cd.main_title || "").trim();
               return raw && raw !== orig ? raw : undefined;
             })(),
             proposedSubtitle: (() => {
               const raw = (
-                (cd as Record<string, string | undefined>).proposed_subtitle ||
-                (cd as Record<string, string | undefined>).proposed_sub_title ||
-                (cd as Record<string, string | undefined>).proposed_book_subtitle ||
+                cdAny.proposed_subtitle ||
+                cdAny.proposed_sub_title ||
+                cdAny.proposed_book_subtitle ||
                 ""
               ).trim();
-              const orig = ((cd as Record<string, string | undefined>).sub_title || cd.subtitle || "").trim();
+              const orig = (cdAny.sub_title || cd.subtitle || "").trim();
               return raw && raw !== orig ? raw : undefined;
             })(),
             authorName: authorNameResolved,
@@ -290,7 +271,72 @@ function ReviewerDashboard() {
             abstract: abstractResolved,
             status,
           };
+        };
+
+        // First paint straight from the list, so the reviewer sees their
+        // assignments now instead of after every detail/review call returns.
+        // Keep the statuses already known from an earlier load meanwhile.
+        if (!silent) {
+          setAssigned(
+            mine
+              .filter((p) => Array.isArray(p.assignments) && p.assignments.length > 0)
+              .map((p) => toItem(p as ApiProposalDetail)),
+          );
+          setLoading(false);
+        }
+
+        // Then the details and this reviewer's review status, per proposal,
+        // in one pass (both calls together) instead of two passes.
+        const enriched = await mapWithConcurrency(mine, 8, async (p) => {
+          const [detail, review] = await Promise.all([
+            (async () => {
+              try {
+                const r = await proposalApiFetch(`/${encodeURIComponent(p.ticket_number)}`, {
+                  headers,
+                });
+                if (!r.ok) return p as ApiProposalDetail;
+                return (await r.json()) as ApiProposalDetail;
+              } catch {
+                return p as ApiProposalDetail;
+              }
+            })(),
+            (async () => {
+              try {
+                const r = await proposalApiFetch(
+                  `/${encodeURIComponent(p.ticket_number)}/review`,
+                  { headers },
+                );
+                if (!r.ok) return null;
+                const body = (await r.json()) as {
+                  reviews?: Array<{
+                    reviewer_email?: string;
+                    reviewer_role?: string;
+                    is_submitted?: boolean;
+                  }>;
+                };
+                const reviews = body.reviews || [];
+                return (
+                  reviews.find(
+                    (rv) => rv.reviewer_email?.toLowerCase() === email.toLowerCase(),
+                  ) ||
+                  reviews.find((rv) => rv.reviewer_role === "peer_reviewer") ||
+                  null
+                );
+              } catch {
+                return null;
+              }
+            })(),
+          ]);
+          return { detail, review };
         });
+
+        const items = enriched
+          // Rows whose list entry had no assignments are kept only when the
+          // detail shows this proposal really is assigned.
+          .filter(({ detail }) => (detail.assignments || []).length > 0)
+          .map(({ detail, review }) =>
+            toItem(detail, review?.is_submitted === true, !!review && !review.is_submitted),
+          );
 
         setAssigned(items);
       } catch {
@@ -299,6 +345,22 @@ function ReviewerDashboard() {
         if (!silent) setLoading(false);
       }
   }, []);
+
+  const loadReviewerProposals = useCallback(
+    async (email: string, silent = false) => {
+      // A background refresh while a load is running just waits for it.
+      if (inFlightRef.current) {
+        if (silent) return inFlightRef.current;
+        await inFlightRef.current;
+      }
+      const p = runLoad(email, silent).finally(() => {
+        if (inFlightRef.current === p) inFlightRef.current = null;
+      });
+      inFlightRef.current = p;
+      return p;
+    },
+    [runLoad],
+  );
 
   useEffect(() => {
     try {
