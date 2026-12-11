@@ -57,6 +57,10 @@ type ApiProposalListItem = {
   status?: string;
   internal_status?: string;
   submitted_at?: string;
+  title?: string;
+  subtitle?: string;
+  corresponding_author?: string;
+  institution?: string;
   current_data?: Record<string, string | undefined>;
   assignments?: ApiAssignment[];
 };
@@ -196,9 +200,16 @@ function ReviewerDashboard() {
         // API already scopes the list to the logged-in proposal reviewer.
         // Some list rows omit `assignments` altogether, so only drop rows that
         // explicitly carry an empty list; the detail call confirms the rest.
-        const mine = proposals.filter(
-          (p) => !Array.isArray(p.assignments) || p.assignments.length > 0,
-        );
+        // Paged list calls aren't scoped to this reviewer, so keep only rows
+        // assigned to them. true = mine, false = not mine, undefined = the
+        // row doesn't say (no assignments field, or no emails on it).
+        const assignedToMe = (assigns?: ApiAssignment[]): boolean | undefined => {
+          if (!Array.isArray(assigns)) return undefined;
+          if (assigns.length === 0) return false;
+          if (!assigns.some((a) => a.reviewer_email)) return undefined;
+          return assigns.some((a) => a.reviewer_email?.toLowerCase() === email.toLowerCase());
+        };
+        const mine = proposals.filter((p) => assignedToMe(p.assignments) !== false);
 
         const toItem = (
           d: ApiProposalDetail,
@@ -231,6 +242,10 @@ function ReviewerDashboard() {
             cd.author_name ||
             cd.primary_author_name ||
             (firstLast ? firstLast : "") ||
+            (d.corresponding_author &&
+            !/^(editor|author|co-?editor|contributor)$/i.test(d.corresponding_author.trim())
+              ? d.corresponding_author
+              : "") ||
             "—";
           const abstractResolved =
             cdAny.short_description ||
@@ -246,8 +261,9 @@ function ReviewerDashboard() {
             proposalId: d.ticket_number,
             subject: cd.discipline || cd.subject_area || "General",
             kind: bookTypeLabel(cd.book_type) || cd.proposal_type || "Proposal",
-            title: cd.main_title || d.ticket_number,
-            subtitle: cd.subtitle,
+            // List rows often carry no current_data, only top-level fields.
+            title: cd.main_title || cdAny.title || d.title || d.ticket_number,
+            subtitle: cd.subtitle || cdAny.sub_title || d.subtitle,
             proposedTitle: (() => {
               const raw = (cdAny.proposed_title || cdAny.proposed_book_title || "").trim();
               const orig = (cd.main_title || "").trim();
@@ -264,7 +280,7 @@ function ReviewerDashboard() {
               return raw && raw !== orig ? raw : undefined;
             })(),
             authorName: authorNameResolved,
-            authorAffiliation: cd.affiliation || cd.institution || "—",
+            authorAffiliation: cd.affiliation || cd.institution || d.institution || "—",
             wordCount: wc ? `${wc} words` : "—",
             assignedAt: formatDateShort(myAssign?.assigned_at || d.submitted_at),
             completedAt: status === "completed" ? formatDateShort(myAssign?.assigned_at) : undefined,
@@ -279,7 +295,7 @@ function ReviewerDashboard() {
         if (!silent) {
           setAssigned(
             mine
-              .filter((p) => Array.isArray(p.assignments) && p.assignments.length > 0)
+              .filter((p) => assignedToMe(p.assignments) === true)
               .map((p) => toItem(p as ApiProposalDetail)),
           );
           setLoading(false);
@@ -333,7 +349,16 @@ function ReviewerDashboard() {
         const items = enriched
           // Rows whose list entry had no assignments are kept only when the
           // detail shows this proposal really is assigned.
-          .filter(({ detail }) => (detail.assignments || []).length > 0)
+          .filter(({ detail, review }) => {
+            const mineByDetail = assignedToMe(detail.assignments);
+            if (mineByDetail !== undefined) return mineByDetail;
+            // Detail doesn't list reviewer emails: fall back to a review by
+            // this reviewer, or an assignment row at all.
+            return (
+              review?.reviewer_email?.toLowerCase() === email.toLowerCase() ||
+              (detail.assignments || []).length > 0
+            );
+          })
           .map(({ detail, review }) =>
             toItem(detail, review?.is_submitted === true, !!review && !review.is_submitted),
           );
