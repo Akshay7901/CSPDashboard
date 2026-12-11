@@ -227,11 +227,18 @@ function ReviewerDashboard() {
         }
         const proposals = Array.from(merged.values());
 
-        const assignmentsOf = (p: ApiProposalListItem): ApiAssignment[] =>
-          (p.assigned_reviewers || p.assignments || []).map((a) => ({
+        // List rows send `assignments` as a single object, details as an
+        // array; accept either (and the newer `assigned_reviewers`).
+        const assignmentsOf = (p: ApiProposalListItem): ApiAssignment[] => {
+          const raw = (p.assigned_reviewers || p.assignments || []) as unknown;
+          const arr = (Array.isArray(raw) ? raw : raw && typeof raw === "object" ? [raw] : []) as Array<
+            Partial<ApiAssignment>
+          >;
+          return arr.map((a) => ({
             ...a,
             reviewer_email: a.reviewer_email || a.email || "",
           }));
+        };
         // Safety net only (the server already scoped the list): drop a row
         // when its assignments name reviewers and none is this reviewer.
         const assignedToMe = (p: ApiProposalListItem): boolean => {

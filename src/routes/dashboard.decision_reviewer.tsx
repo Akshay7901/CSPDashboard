@@ -62,6 +62,10 @@ type ApiProposal = {
   display_status?: string;
   action_required?: boolean;
   is_resubmission?: boolean;
+  // AI review summary, embedded in list rows (strings like "6.9", or null).
+  ai_review_status?: string | null;
+  ai_review_score?: string | number | null;
+  hallucination_score?: string | number | null;
   current_data?: Record<string, string | undefined>;
   assignments?:
     | Array<{
@@ -256,11 +260,22 @@ const mapApiProposal = (p: ApiProposal): ProposalRow => {
     actionRequired: p.action_required,
     currentReviewerEmail: activeAssign?.reviewer_email,
     currentReviewerStatus: activeAssign?.peer_reviewer_status || activeAssign?.display_status,
-    aiScore: null,
-    hallucinationScore: null,
+    aiScore: toScore(p.ai_review_score),
+    hallucinationScore: toScore(p.hallucination_score),
     isResubmission: p.is_resubmission === true,
   };
 };
+
+function toScore(v: string | number | null | undefined): number | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+// True when the list row carries the AI review fields, so no separate
+// GET /{ticket}/ai-review call is needed for it.
+const hasEmbeddedAiReview = (p: ApiProposal) =>
+  "ai_review_status" in p || "ai_review_score" in p || "hallucination_score" in p;
 
 // When the API still reports raw status="new" but a peer review has been
 // returned, the proposal effectively belongs in In Review / Review Returned.
@@ -742,7 +757,8 @@ function DecisionReviewerDashboard() {
             const prevRow = prevScores.get(r.id);
             if (!prevRow) {
               const known = scoreCacheRef.current.get(r.id);
-              return known
+              // A score from the list row is fresher than a cached one.
+              return known && r.aiScore == null && r.hallucinationScore == null
                 ? { ...r, aiScore: known.score, hallucinationScore: known.hallucinationScore }
                 : r;
             }
@@ -793,8 +809,14 @@ function DecisionReviewerDashboard() {
       // The periodic silent refresh re-sweeps everything to pick up changed
       // scores; a user-triggered load (first load, filter change) only needs
       // tickets whose score hasn't been fetched yet.
+      // Scores now come in the list rows themselves; only rows from an
+      // older-shaped response (no AI fields) still need GET /ai-review.
       const idsToScore = (ids: string[]) =>
-        silent ? ids : ids.filter((id) => !scoreCacheRef.current.has(id));
+        ids.filter((id) => {
+          const p = merged.get(id);
+          if (p && hasEmbeddedAiReview(p)) return false;
+          return silent || !scoreCacheRef.current.has(id);
+        });
       const aiScorePromise = aiScoresInFlightRef.current
         ? Promise.resolve()
         : (async () => {
