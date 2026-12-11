@@ -1163,8 +1163,10 @@ function ProposalBody({ proposal }: { proposal: ProposalState }) {
       />
 
       {/* Reviewer Feedback — only after the proposal has left the
-          "submitted/new" state, otherwise there is nothing to show. */}
-      {status !== "submitted" && (
+          "submitted/new" state, otherwise there is nothing to show. Hidden
+          once a contract is offered: the author then sees only the
+          Publishing Agreement and the contract. */}
+      {status !== "submitted" && !isContractView && (
         <section className="mt-6 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
           <button
             type="button"
@@ -2371,7 +2373,6 @@ function ContractIssuedView({
     contract.message_to_author ||
     contract.notes ||
     "";
-  const editorialFeedback = contract.addendum || "";
   const cd = proposal.cd;
   const titleStr = cd.main_title || proposal.ticket;
   const contractTitle = contract.title || titleStr;
@@ -2846,7 +2847,7 @@ function ContractIssuedView({
           <h2 className="font-serif text-xl font-bold leading-snug text-[#2C1A0E]">
             {isSigned
               ? "Thank you — your contract is confirmed"
-              : "Read the reviewer's feedback, then sign your contract"}
+              : "Review and sign your Publishing Agreement and contract"}
           </h2>
           <p
             className={`mt-1.5 font-sans text-sm ${
@@ -2870,52 +2871,11 @@ function ContractIssuedView({
         </span>
       </div>
 
-      {/* Step 1 — Feedback (hidden once contract is signed) */}
-      <div>
-        <div className="flex items-center gap-3 border-b border-stone-200 bg-white px-6 py-3">
-          <span
-            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-sans text-xs font-bold text-white ${isSigned ? "bg-emerald-600" : "bg-violet-600"}`}
-          >
-            {isSigned ? <Check className="h-3.5 w-3.5" /> : "1"}
-          </span>
-          <h3 className="font-sans text-sm font-semibold text-[#2C1A0E]">
-            Read the reviewer's feedback
-          </h3>
-        </div>
-
-        <div className="px-6 py-4">
-          {editorialFeedback && (
-            <div>
-              <p className="font-sans text-xs font-semibold uppercase tracking-wide text-[#7A6A5A]">
-                Overall assessment
-              </p>
-              <p className="mt-2 whitespace-pre-line font-sans text-sm italic leading-relaxed text-[#2C1A0E]">
-                "{editorialFeedback}"
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Step 2 — Sign */}
+      {/* Sign — reviewer feedback is not shown once a contract is offered */}
       <div className="px-6 py-6 md:px-8">
-        {!isSigned && (
-          <div className="flex items-center gap-3">
-            <span
-              className={`flex h-8 w-8 items-center justify-center rounded-full font-sans text-sm font-bold text-white ${
-                isSigned ? "bg-emerald-600" : "bg-violet-600"
-              }`}
-            >
-              {isSigned ? <Check className="h-4 w-4" /> : "2"}
-            </span>
-            <h3 className="font-serif text-base font-bold text-[#2C1A0E]">
-              Review and sign your publishing contract
-            </h3>
-          </div>
-        )}
 
         {!isSigned && editorNote && (
-          <div className="mt-5">
+          <div>
             <p className="font-sans text-[11px] font-bold uppercase tracking-wider text-stone-500">
               Note from your editor
             </p>
@@ -3079,8 +3039,8 @@ function ContractIssuedView({
             )}
             {!isSigned && (
               <p className="text-center font-sans text-sm text-stone-700">
-                Once you have read the feedback above, please sign your contract to confirm your
-                agreement with Cambridge Scholars Publishing.
+                Please sign your Publishing Agreement and contract to confirm your agreement with
+                Cambridge Scholars Publishing.
               </p>
             )}
             {twoStage?.stages && (
