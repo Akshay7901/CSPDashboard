@@ -1245,7 +1245,7 @@ function DecisionReviewerDashboard() {
             </Link>
             <span className="mx-2 hidden h-5 w-px bg-stone-300 sm:inline-block" />
             <span className="hidden font-sans text-sm font-medium text-[#00422F] sm:inline">
-              Editor Portal
+              {isAdmin ? "Admin Portal" : "Editor Portal"}
             </span>
           </div>
           {/* Desktop: full account row */}
@@ -1329,7 +1329,9 @@ function DecisionReviewerDashboard() {
         </div>
         {/* Mobile-only second line: portal name */}
         <div className="mt-1 sm:hidden">
-          <span className="font-sans text-sm font-medium text-[#00422F]">Editor Portal</span>
+          <span className="font-sans text-sm font-medium text-[#00422F]">
+            {isAdmin ? "Admin Portal" : "Editor Portal"}
+          </span>
         </div>
         </div>
       </header>

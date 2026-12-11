@@ -757,6 +757,12 @@ function ProposalDetailPage() {
   const navigate = useNavigate();
   const [userEmail, setUserEmail] = useState("");
   const [userName, setUserName] = useState("");
+  // Read after mount (the session lives in localStorage) so the server and
+  // first client render agree.
+  const [portalLabel, setPortalLabel] = useState("Editor Portal");
+  useEffect(() => {
+    if (isAdmin()) setPortalLabel("Admin Portal");
+  }, []);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   // Seed from cache so revisiting a proposal you've already opened this
   // session renders immediately instead of blanking out — a background
@@ -2480,7 +2486,7 @@ function ProposalDetailPage() {
               </span>
             </Link>
             <span className="mx-2 hidden h-5 w-px bg-stone-300 sm:inline-block" />
-            <span className="hidden font-sans text-base text-stone-700 sm:inline">Editor Portal</span>
+            <span className="hidden font-sans text-base text-stone-700 sm:inline">{portalLabel}</span>
           </div>
           {/* Desktop: full account row */}
           <div className="hidden items-center gap-3 sm:flex">
@@ -2541,7 +2547,7 @@ function ProposalDetailPage() {
         </div>
         {/* Mobile-only second line: portal name */}
         <div className="mt-1 sm:hidden">
-          <span className="font-sans text-base text-stone-700">Editor Portal</span>
+          <span className="font-sans text-base text-stone-700">{portalLabel}</span>
         </div>
         </div>
       </header>
