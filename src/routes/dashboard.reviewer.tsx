@@ -47,6 +47,8 @@ const REVIEWS: ReviewItem[] = [];
 
 type ApiAssignment = {
   reviewer_email: string;
+  email?: string;
+  name?: string;
   assigned_at?: string;
   peer_reviewer_status?: string;
   display_status?: string;
@@ -60,9 +62,15 @@ type ApiProposalListItem = {
   title?: string;
   subtitle?: string;
   corresponding_author?: string;
+  author_name?: string;
   institution?: string;
+  subject_area?: string;
+  book_type?: string;
+  assigned_at?: string;
   current_data?: Record<string, string | undefined>;
   assignments?: ApiAssignment[];
+  // Newer list rows name the field assigned_reviewers (email, not reviewer_email).
+  assigned_reviewers?: Array<Partial<ApiAssignment>>;
 };
 
 type ApiProposalDetail = ApiProposalListItem & {
@@ -151,86 +159,121 @@ function ReviewerDashboard() {
           "locked",
           "contract_signed",
         ];
-        // The list endpoint is paged (it returns only the first page when no
-        // limit is given), so walk every page or assignments go missing.
+        // One role-aware list endpoint: the backend scopes every page to the
+        // reviewer from the token, and each row carries what the card needs
+        // (title, author, assignment, reviewer-facing status). The plain call
+        // with no limit returns only a short first page, so page with
+        // limit/offset until `total` is reached.
         const PAGE = 100;
         const MAX_PAGES = 20;
-        const fetchList = async (status = "") => {
-          const items: ApiProposalListItem[] = [];
-          const statusQs = status ? `&status=${encodeURIComponent(status)}` : "";
-          for (let page = 0; page < MAX_PAGES; page += 1) {
-            const r = await proposalApiFetch(
-              `?sort_order=desc&limit=${PAGE}&offset=${page * PAGE}${statusQs}`,
-              { headers },
+        type ListResult =
+          | { ok: true; items: ApiProposalListItem[]; body: Record<string, unknown> }
+          | { ok: false; status: number; error?: string };
+        const fetchPage = async (qs: string): Promise<ListResult> => {
+          const r = await proposalApiFetch(qs, { headers });
+          const b = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+          if (!r.ok) return { ok: false, status: r.status, error: b.error as string };
+          const items =
+            (b.proposals as ApiProposalListItem[]) ||
+            (Array.isArray(b) ? (b as unknown as ApiProposalListItem[]) : []);
+          return { ok: true, items, body: b };
+        };
+        const listQs = (offset: number, status?: string) =>
+          `?limit=${PAGE}&offset=${offset}&sort_order=desc${
+            status ? `&status=${encodeURIComponent(status)}` : ""
+          }`;
+        const fetchAll = async (status?: string): Promise<ListResult> => {
+          const first = await fetchPage(listQs(0, status));
+          if (!first.ok || first.items.length < PAGE) return first;
+          const summary = first.body.status_summary as Record<string, number> | undefined;
+          const total = Number(first.body.total ?? summary?.total);
+          const items = [...first.items];
+          if (Number.isFinite(total) && total > PAGE) {
+            const pages = Array.from(
+              { length: Math.min(Math.ceil(total / PAGE), MAX_PAGES) - 1 },
+              (_, i) => i + 1,
             );
-            const b = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-            if (!r.ok) {
-              if (page === 0) return { ok: false, status: r.status, error: b.error as string };
-              break;
+            const rest = await mapWithConcurrency(pages, 6, (pg) => fetchPage(listQs(pg * PAGE, status)));
+            for (const r of rest) if (r.ok) items.push(...r.items);
+          } else {
+            for (let pg = 1; pg < MAX_PAGES; pg += 1) {
+              const r = await fetchPage(listQs(pg * PAGE, status));
+              if (!r.ok) break;
+              items.push(...r.items);
+              if (r.items.length < PAGE) break;
             }
-            const arr =
-              (b.proposals as ApiProposalListItem[]) ||
-              (Array.isArray(b) ? (b as unknown as ApiProposalListItem[]) : []);
-            items.push(...arr);
-            if (arr.length < PAGE) break;
           }
-          return { ok: true, items };
+          return { ok: true, items, body: first.body };
         };
 
-        // Default list and every status list together, not one after another.
-        const [defaultRes, ...extraResults] = await mapWithConcurrency(
-          ["", ...EXTRA_STATUSES],
-          8,
-          (s) => fetchList(s),
-        );
+        // Default list plus the status lists (first page each), all at once.
+        // The status lists only backfill terminal states the default list
+        // may leave out.
+        const [defaultRes, ...extraResults] = await Promise.all([
+          fetchAll(),
+          ...EXTRA_STATUSES.map((s) => fetchPage(listQs(0, s))),
+        ]);
         if (!defaultRes.ok) {
           if (!silent) setLoadError(defaultRes.error || `Failed to load proposals (${defaultRes.status}).`);
           return;
         }
         const merged = new Map<string, ApiProposalListItem>();
-        for (const it of defaultRes.items || []) merged.set(it.ticket_number, it);
+        for (const it of defaultRes.items) merged.set(it.ticket_number, it);
         for (const r of extraResults) {
           if (!r.ok) continue;
-          for (const it of r.items || []) {
+          for (const it of r.items) {
             if (!merged.has(it.ticket_number)) merged.set(it.ticket_number, it);
           }
         }
         const proposals = Array.from(merged.values());
 
-        // API already scopes the list to the logged-in proposal reviewer.
-        // Some list rows omit `assignments` altogether, so only drop rows that
-        // explicitly carry an empty list; the detail call confirms the rest.
-        // Paged list calls aren't scoped to this reviewer, so keep only rows
-        // assigned to them. true = mine, false = not mine, undefined = the
-        // row doesn't say (no assignments field, or no emails on it).
-        const assignedToMe = (assigns?: ApiAssignment[]): boolean | undefined => {
-          if (!Array.isArray(assigns)) return undefined;
-          if (assigns.length === 0) return false;
-          if (!assigns.some((a) => a.reviewer_email)) return undefined;
-          return assigns.some((a) => a.reviewer_email?.toLowerCase() === email.toLowerCase());
+        const assignmentsOf = (p: ApiProposalListItem): ApiAssignment[] =>
+          (p.assigned_reviewers || p.assignments || []).map((a) => ({
+            ...a,
+            reviewer_email: a.reviewer_email || a.email || "",
+          }));
+        // Safety net only (the server already scoped the list): drop a row
+        // when its assignments name reviewers and none is this reviewer.
+        const assignedToMe = (p: ApiProposalListItem): boolean => {
+          const assigns = assignmentsOf(p);
+          if (!assigns.some((a) => a.reviewer_email)) return true;
+          return assigns.some((a) => a.reviewer_email.toLowerCase() === email.toLowerCase());
         };
-        const mine = proposals.filter((p) => assignedToMe(p.assignments) !== false);
+        const mine = proposals.filter(assignedToMe);
 
-        const toItem = (
-          d: ApiProposalDetail,
-          submitted?: boolean,
-          draft?: boolean,
-        ): ReviewItem => {
+        // For reviewers the API returns reviewer-facing status text
+        // ("Assigned" / "In Progress" / "Completed") and matching
+        // status_summary keys. When it does, the row status is enough and no
+        // per-row /review call is needed.
+        const summaryKeys = Object.keys(
+          (defaultRes.body.status_summary as Record<string, number> | undefined) || {},
+        ).map((k) => k.toLowerCase());
+        const reviewerStatuses = summaryKeys.some((k) =>
+          ["assigned", "in_progress", "completed"].includes(k),
+        );
+        const statusFromRow = (p: ApiProposalListItem): ReviewStatus | undefined => {
+          const myAssign =
+            assignmentsOf(p).find((a) => a.reviewer_email.toLowerCase() === email.toLowerCase()) ||
+            assignmentsOf(p)[0];
+          const texts = [myAssign?.peer_reviewer_status, myAssign?.display_status, p.status]
+            .filter(Boolean)
+            .map((s) => String(s).toLowerCase());
+          if (texts.some((t) => isCompletedStatus(t))) return "completed";
+          if (texts.some((t) => t.includes("progress") || t.includes("draft"))) return "in_progress";
+          return reviewerStatuses ? "pending" : undefined;
+        };
+
+        const toItem = (d: ApiProposalDetail, statusOverride?: ReviewStatus): ReviewItem => {
           const cd = d.current_data || {};
-          const assigns = d.assignments || [];
+          const assigns = assignmentsOf(d);
           const myAssign =
             assigns.find(
               (a) => a.reviewer_email?.toLowerCase() === email.toLowerCase(),
             ) || assigns[0];
-          const isCompleted =
-            submitted ||
-            isCompletedStatus(myAssign?.peer_reviewer_status || myAssign?.display_status) ||
-            isCompletedStatus(d.status || d.internal_status);
-          const status: ReviewStatus = isCompleted
-            ? "completed"
-            : draft
-              ? "in_progress"
-              : "pending";
+          const status: ReviewStatus =
+            statusOverride ||
+            (isCompletedStatus(d.internal_status) ? "completed" : statusFromRow(d)) ||
+            "pending";
           const wc = cd.word_count || cd.estimated_word_count || "";
           const cdAny = cd as Record<string, string | undefined>;
           const firstLast = [cdAny.author_first_name, cdAny.author_last_name]
@@ -246,6 +289,7 @@ function ReviewerDashboard() {
             !/^(editor|author|co-?editor|contributor)$/i.test(d.corresponding_author.trim())
               ? d.corresponding_author
               : "") ||
+            d.author_name ||
             "—";
           const abstractResolved =
             cdAny.short_description ||
@@ -259,8 +303,8 @@ function ReviewerDashboard() {
           return {
             id: d.ticket_number,
             proposalId: d.ticket_number,
-            subject: cd.discipline || cd.subject_area || "General",
-            kind: bookTypeLabel(cd.book_type) || cd.proposal_type || "Proposal",
+            subject: cd.discipline || cd.subject_area || d.subject_area || "General",
+            kind: bookTypeLabel(cd.book_type || d.book_type) || cd.proposal_type || "Proposal",
             // List rows often carry no current_data, only top-level fields.
             title: cd.main_title || cdAny.title || d.title || d.ticket_number,
             subtitle: cd.subtitle || cdAny.sub_title || d.subtitle,
@@ -282,88 +326,88 @@ function ReviewerDashboard() {
             authorName: authorNameResolved,
             authorAffiliation: cd.affiliation || cd.institution || d.institution || "—",
             wordCount: wc ? `${wc} words` : "—",
-            assignedAt: formatDateShort(myAssign?.assigned_at || d.submitted_at),
+            assignedAt: formatDateShort(myAssign?.assigned_at || d.assigned_at || d.submitted_at),
             completedAt: status === "completed" ? formatDateShort(myAssign?.assigned_at) : undefined,
             abstract: abstractResolved,
             status,
           };
         };
 
-        // First paint straight from the list, so the reviewer sees their
-        // assignments now instead of after every detail/review call returns.
-        // Keep the statuses already known from an earlier load meanwhile.
-        if (!silent) {
-          setAssigned(
-            mine
-              .filter((p) => assignedToMe(p.assignments) === true)
-              .map((p) => toItem(p as ApiProposalDetail)),
-          );
-          setLoading(false);
-        }
+        // Render straight from the list.
+        setAssigned(mine.map((p) => toItem(p as ApiProposalDetail)));
+        if (!silent) setLoading(false);
 
-        // Then the details and this reviewer's review status, per proposal,
-        // in one pass (both calls together) instead of two passes.
-        const enriched = await mapWithConcurrency(mine, 8, async (p) => {
+        // Per-row calls only where the list row falls short:
+        //  - details, when the row has no title at all;
+        //  - /review, when the API didn't give reviewer-facing statuses and
+        //    the row isn't already completed.
+        const needsDetail = (p: ApiProposalListItem) =>
+          !p.title && !p.current_data?.main_title && !p.current_data?.title;
+        const needsReview = (p: ApiProposalListItem) =>
+          !reviewerStatuses && statusFromRow(p) !== "completed";
+        const toEnrich = mine.filter((p) => needsDetail(p) || needsReview(p));
+        if (toEnrich.length === 0) return;
+
+        const enriched = await mapWithConcurrency(toEnrich, 6, async (p) => {
           const [detail, review] = await Promise.all([
-            (async () => {
-              try {
-                const r = await proposalApiFetch(`/${encodeURIComponent(p.ticket_number)}`, {
-                  headers,
-                });
-                if (!r.ok) return p as ApiProposalDetail;
-                return (await r.json()) as ApiProposalDetail;
-              } catch {
-                return p as ApiProposalDetail;
-              }
-            })(),
-            (async () => {
-              try {
-                const r = await proposalApiFetch(
-                  `/${encodeURIComponent(p.ticket_number)}/review`,
-                  { headers },
-                );
-                if (!r.ok) return null;
-                const body = (await r.json()) as {
-                  reviews?: Array<{
-                    reviewer_email?: string;
-                    reviewer_role?: string;
-                    is_submitted?: boolean;
-                  }>;
-                };
-                const reviews = body.reviews || [];
-                return (
-                  reviews.find(
-                    (rv) => rv.reviewer_email?.toLowerCase() === email.toLowerCase(),
-                  ) ||
-                  reviews.find((rv) => rv.reviewer_role === "peer_reviewer") ||
-                  null
-                );
-              } catch {
-                return null;
-              }
-            })(),
+            needsDetail(p)
+              ? (async () => {
+                  try {
+                    const r = await proposalApiFetch(`/${encodeURIComponent(p.ticket_number)}`, {
+                      headers,
+                    });
+                    if (!r.ok) return p as ApiProposalDetail;
+                    // Keep list-only fields the detail may not repeat.
+                    return { ...p, ...((await r.json()) as ApiProposalDetail) };
+                  } catch {
+                    return p as ApiProposalDetail;
+                  }
+                })()
+              : Promise.resolve(p as ApiProposalDetail),
+            needsReview(p)
+              ? (async () => {
+                  try {
+                    const r = await proposalApiFetch(
+                      `/${encodeURIComponent(p.ticket_number)}/review`,
+                      { headers },
+                    );
+                    if (!r.ok) return null; // 404 = no review yet
+                    const body = (await r.json()) as {
+                      reviews?: Array<{
+                        reviewer_email?: string;
+                        reviewer_role?: string;
+                        is_submitted?: boolean;
+                      }>;
+                    };
+                    const reviews = body.reviews || [];
+                    return (
+                      reviews.find(
+                        (rv) => rv.reviewer_email?.toLowerCase() === email.toLowerCase(),
+                      ) ||
+                      reviews.find((rv) => rv.reviewer_role === "peer_reviewer") ||
+                      null
+                    );
+                  } catch {
+                    return null;
+                  }
+                })()
+              : Promise.resolve(undefined),
           ]);
-          return { detail, review };
+          const status: ReviewStatus | undefined =
+            review === undefined
+              ? undefined
+              : review?.is_submitted
+                ? "completed"
+                : review
+                  ? "in_progress"
+                  : undefined;
+          return { ticket: p.ticket_number, item: toItem(detail, status) };
         });
 
-        const items = enriched
-          // Rows whose list entry had no assignments are kept only when the
-          // detail shows this proposal really is assigned.
-          .filter(({ detail, review }) => {
-            const mineByDetail = assignedToMe(detail.assignments);
-            if (mineByDetail !== undefined) return mineByDetail;
-            // Detail doesn't list reviewer emails: fall back to a review by
-            // this reviewer, or an assignment row at all.
-            return (
-              review?.reviewer_email?.toLowerCase() === email.toLowerCase() ||
-              (detail.assignments || []).length > 0
-            );
-          })
-          .map(({ detail, review }) =>
-            toItem(detail, review?.is_submitted === true, !!review && !review.is_submitted),
-          );
-
-        setAssigned(items);
+        const byTicket = new Map(enriched.map((e) => [e.ticket, e.item]));
+        setAssigned(
+          mine.map((p) => byTicket.get(p.ticket_number) || toItem(p as ApiProposalDetail)),
+        );
       } catch {
         if (!silent) setLoadError("Network error. Please try again.");
       } finally {
