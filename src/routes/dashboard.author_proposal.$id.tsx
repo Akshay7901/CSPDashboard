@@ -2169,7 +2169,18 @@ function ContractIssuedView({
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // One polling loop only. Focus and visibility both fire when the author
+    // comes back from DocuSign, and each load used to schedule its own next
+    // tick, so the loops multiplied. Skip a load while one is running and
+    // always replace the pending tick instead of adding another.
+    let inFlight = false;
     const load = async (showLoading: boolean) => {
+      if (inFlight) return;
+      inFlight = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       if (showLoading) setLoading(true);
       try {
         const [list, two] = await Promise.all([
@@ -2207,9 +2218,11 @@ function ContractIssuedView({
           // Tightened so the page flips to "Contract Signed" as soon as
           // DocuSign confirms (2s right after Sign click, 5s passive).
           const delay = awaitingSignature ? 2000 : 5000;
+          if (timer) clearTimeout(timer);
           timer = setTimeout(() => load(false), delay);
         }
       } finally {
+        inFlight = false;
         if (!cancelled && showLoading) setLoading(false);
       }
     };

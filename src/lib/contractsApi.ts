@@ -167,13 +167,32 @@ function extractVersions(body: Record<string, unknown>): ContractDetail[] {
     .sort((a, b) => (b.contract_version || 0) - (a.contract_version || 0));
 }
 
-export async function getContract(ticket: string): Promise<ContractDetail[]> {
-  const res = await proposalApiFetch(`/${encodeURIComponent(ticket)}/contract`, {
-    headers: authHeaders(),
+// getContract and getTwoStageContract read the same GET /contract and are
+// usually called together; share one in-flight request between them so each
+// refresh sends a single call instead of two identical ones.
+const contractBodyInFlight = new Map<string, Promise<Record<string, unknown> | null>>();
+
+function fetchContractBody(ticket: string): Promise<Record<string, unknown> | null> {
+  const existing = contractBodyInFlight.get(ticket);
+  if (existing) return existing;
+  const p = (async () => {
+    const res = await proposalApiFetch(`/${encodeURIComponent(ticket)}/contract`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    rememberFromBody(ticket, body);
+    return body;
+  })().finally(() => {
+    contractBodyInFlight.delete(ticket);
   });
-  if (!res.ok) return [];
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  rememberFromBody(ticket, body);
+  contractBodyInFlight.set(ticket, p);
+  return p;
+}
+
+export async function getContract(ticket: string): Promise<ContractDetail[]> {
+  const body = await fetchContractBody(ticket);
+  if (!body) return [];
   const versions = extractVersions(body);
   if (versions.length) return versions;
   // Older shapes: surface addendum_text as `addendum` like the versions path.
@@ -397,12 +416,8 @@ export type TwoStageContract = {
  * contract shape.
  */
 export async function getTwoStageContract(ticket: string): Promise<TwoStageContract | null> {
-  const res = await proposalApiFetch(`/${encodeURIComponent(ticket)}/contract`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) return null;
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  rememberFromBody(ticket, body);
+  const body = await fetchContractBody(ticket);
+  if (!body) return null;
   const versions = extractVersions(body);
   if (versions.length) {
     const latest = versions[0];
