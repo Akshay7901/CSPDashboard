@@ -134,7 +134,32 @@ function ReviewerDashboard() {
   const inFlightRef = useRef<Promise<void> | null>(null);
 
   const runLoad = useCallback(async (email: string, silent: boolean) => {
-      if (!silent) setLoading(true);
+      // Show the last list this reviewer loaded straight away, then replace
+      // it with fresh data; only show "Loading…" when there's nothing cached.
+      const cacheKey = `csp.reviewer-list.${email.toLowerCase()}`;
+      const commit = (items: ReviewItem[]) => {
+        setAssigned(items);
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(items));
+        } catch {
+          // storage full or blocked: caching is only a convenience
+        }
+      };
+      if (!silent) {
+        let cached: ReviewItem[] | null = null;
+        try {
+          const raw = localStorage.getItem(cacheKey);
+          cached = raw ? (JSON.parse(raw) as ReviewItem[]) : null;
+        } catch {
+          cached = null;
+        }
+        if (Array.isArray(cached) && cached.length) {
+          setAssigned(cached);
+          setLoading(false);
+        } else {
+          setLoading(true);
+        }
+      }
       setLoadError(null);
       try {
         const token = getPortalToken();
@@ -142,23 +167,6 @@ function ReviewerDashboard() {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         };
-        const EXTRA_STATUSES = [
-          "peer_review_complete",
-          "peer_reviewed",
-          "review_complete",
-          "reviewed",
-          "decision_pending",
-          "accepted",
-          "minor_revisions",
-          "major_revisions",
-          "declined",
-          "contract_issued",
-          "awaiting_author_approval",
-          "contract_received",
-          "author_approved",
-          "locked",
-          "contract_signed",
-        ];
         // One role-aware list endpoint: the backend scopes every page to the
         // reviewer from the token, and each row carries what the card needs
         // (title, author, assignment, reviewer-facing status). The plain call
@@ -206,25 +214,16 @@ function ReviewerDashboard() {
           return { ok: true, items, body: first.body };
         };
 
-        // Default list plus the status lists (first page each), all at once.
-        // The status lists only backfill terminal states the default list
-        // may leave out.
-        const [defaultRes, ...extraResults] = await Promise.all([
-          fetchAll(),
-          ...EXTRA_STATUSES.map((s) => fetchPage(listQs(0, s))),
-        ]);
+        // The reviewer's list already covers every status (completed and
+        // declined reviews included), so it is the only call: the 15 extra
+        // per-status lists only queued up behind it.
+        const defaultRes = await fetchAll();
         if (!defaultRes.ok) {
           if (!silent) setLoadError(defaultRes.error || `Failed to load proposals (${defaultRes.status}).`);
           return;
         }
         const merged = new Map<string, ApiProposalListItem>();
         for (const it of defaultRes.items) merged.set(it.ticket_number, it);
-        for (const r of extraResults) {
-          if (!r.ok) continue;
-          for (const it of r.items) {
-            if (!merged.has(it.ticket_number)) merged.set(it.ticket_number, it);
-          }
-        }
         const proposals = Array.from(merged.values());
 
         // List rows send `assignments` as a single object, details as an
@@ -341,7 +340,7 @@ function ReviewerDashboard() {
         };
 
         // Render straight from the list.
-        setAssigned(mine.map((p) => toItem(p as ApiProposalDetail)));
+        commit(mine.map((p) => toItem(p as ApiProposalDetail)));
         if (!silent) setLoading(false);
 
         // Per-row calls only where the list row falls short:
@@ -412,7 +411,7 @@ function ReviewerDashboard() {
         });
 
         const byTicket = new Map(enriched.map((e) => [e.ticket, e.item]));
-        setAssigned(
+        commit(
           mine.map((p) => byTicket.get(p.ticket_number) || toItem(p as ApiProposalDetail)),
         );
       } catch {
